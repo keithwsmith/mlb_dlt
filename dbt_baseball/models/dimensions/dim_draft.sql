@@ -10,15 +10,29 @@
     Descriptive attributes for each draft pick context:
     player, team, school, position, and draft type.
 
+    Grain: one row per player per draft (person_id + draft_year).
+    A player drafted in several years (e.g. out of high school, again
+    out of college) has one row for each of those drafts.
+
     Source: dw.draft (raw landing table from dlt pipeline)
+
+    CHANGE: the draft year now comes from the pick itself ([year]),
+    not from person__draft_year. person__draft_year is the player's
+    LATEST draft year from his profile, so it was the same on every one
+    of his picks (e.g. Albie Lopez's Giants, Mariners and Cleveland
+    picks all showed 1991). The dedupe and surrogate key now use
+    person__id + [year].
+
+    Follow-up: fact_draft.sql must join on person_id + draft_year.
 */
 
 with source as (
 
     select * from {{ source('dw', 'draft') }}
-	where person__id IS NOT NULL
+    where person__id is not null
 
 ),
+
 deduped as (
 
     select *
@@ -28,11 +42,9 @@ deduped as (
             *,
             row_number() over (
                 partition by
-                    round_pick_number,
-                    pick_number,
                     person__id,
-                    person__draft_year
-                order by _dlt_load_id desc
+                    [year]                       -- the pick's own draft year
+                order by _dlt_load_id desc       -- latest load wins (picks can be renumbered)
             ) as rn
         from source
 
@@ -41,29 +53,29 @@ deduped as (
 
 ),
 
-
 dim_draft as (
 
     select
 
-        -- surrogate key
-      {{ dbt_utils.generate_surrogate_key([
-            'round_pick_number',
-            'pick_number',
+        -- surrogate key: one per player per draft
+        {{ dbt_utils.generate_surrogate_key([
             'person__id',
-            'person__draft_year'
-        ]) }} as draft_key,       
+            '[year]'
+        ]) }}                                               as draft_key,
+
+        -- ── Draft pick ──────────────────────────────────────────────────
+        try_cast([year] as int)                             as draft_year,
+        round_pick_number                                   as round_pick_number,
+        pick_number                                         as pick_number,
 
         -- ── Player identifiers ──────────────────────────────────────────
         person__id                                          as person_id,
         bis_player_id                                       as bis_player_id,
-		round_pick_number									as round_pick_number,
-		pick_number											as pick_number,
 
         -- ── Player name ─────────────────────────────────────────────────
-		COALESCE(NULLIF(LTRIM(RTRIM(person__full_name)), ''), 'Unknown') AS person_full_name,
-		COALESCE(NULLIF(LTRIM(RTRIM(person__first_name)), ''), 'Unknown') AS person_first_name,
-		COALESCE(NULLIF(LTRIM(RTRIM(person__last_name)), ''), 'Unknown') AS person_last_name,
+        coalesce(nullif(ltrim(rtrim(person__full_name)), ''),  'Unknown') as person_full_name,
+        coalesce(nullif(ltrim(rtrim(person__first_name)), ''), 'Unknown') as person_first_name,
+        coalesce(nullif(ltrim(rtrim(person__last_name)), ''),  'Unknown') as person_last_name,
         person__middle_name                                 as person_middle_name,
         person__use_name                                    as person_use_name,
         person__use_last_name                               as person_use_last_name,
@@ -88,7 +100,7 @@ dim_draft as (
 
         -- ── Player physical ─────────────────────────────────────────────
         person__height                                      as person_height,
-        cast(person__weight as int)                         as person_weight,
+        try_cast(person__weight as int)                     as person_weight,
         person__strike_zone_top                             as person_strike_zone_top,
         person__strike_zone_bottom                          as person_strike_zone_bottom,
 
@@ -105,18 +117,16 @@ dim_draft as (
         person__is_verified                                 as person_is_verified,
         try_cast(person__mlb_debut_date as date)            as person_mlb_debut_date,
         try_cast(person__last_played_date as date)          as person_last_played_date,
-        -- FIX: removed the duplicate person__draft_year column (was here,
-        -- fallback '0') that used to sit above person_id -- this is now
-        -- the ONLY draft-year column. Also switched the hard cast(...) to
-        -- try_cast(...), matching every other defensive parse in this
-        -- file -- the old hard cast would throw a real SQL error on any
-        -- non-numeric person__draft_year value instead of falling back
-        -- gracefully like TRY_CAST does.
-        --
-        -- fact_draft.sql currently joins on d.person__draft_year (the
-        -- column just removed) -- that join needs updating to
-        -- d.person_draft_year as a follow-up.
-		COALESCE(NULLIF(LTRIM(RTRIM( try_cast(person__draft_year as int))), ''), '0') as person_draft_year,
+
+        -- Player's LATEST draft year (from his profile), kept as an int.
+        -- Not the year of this pick -- use draft_year for that.
+        try_cast(person__draft_year as int)                 as person_draft_year,
+
+        -- 1 when this pick is the player's latest draft (usually the one
+        -- he signed from). Filter on this for one row per player.
+        case when try_cast([year] as int) = try_cast(person__draft_year as int)
+             then 1 else 0 end                              as is_latest_draft,
+
         -- ── Player position ─────────────────────────────────────────────
         person__primary_position__code                      as person_primary_position_code,
         person__primary_position__name                      as person_primary_position_name,
@@ -131,7 +141,6 @@ dim_draft as (
         -- ── Player links ────────────────────────────────────────────────
         person__link                                        as person_link,
         headshot_link                                       as headshot_link,
-	
 
         -- ── Team ────────────────────────────────────────────────────────
         team__id                                            as team_id,
@@ -158,7 +167,6 @@ dim_draft as (
         _dlt_id                                             as source_dlt_id
 
     from deduped
-
 
 )
 

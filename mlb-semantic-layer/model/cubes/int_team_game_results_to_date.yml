@@ -5,10 +5,9 @@ cubes:
 
     joins:
       - name: dim_teams
-        # FAN-OUT RISK: no season column currently exposed to complete
-        # dim_teams' real (team_id, season) compound key. Unreviewed
-        # auto-scaffold overall -- needs a proper pass.
-        sql: "{CUBE}.team_id = {dim_teams.team_id}"
+        # Compound join on (team_id, season), dim_teams\' real key. season is
+        # exposed in this cube now, which removes the earlier fan-out risk.
+        sql: "{CUBE}.team_id = {dim_teams.team_id} AND {CUBE}.season = {dim_teams.season}"
         relationship: many_to_one
 
       - name: dim_venue
@@ -82,9 +81,213 @@ cubes:
         type: number
         public: false
 
+      # Added for the new model columns (Nov 2026 models).
+      - name: team_score
+        sql: team_score
+        type: number
+        title: Team Score
+        description: See int_team_game_results.team_score.
+
+      - name: opponent_score
+        sql: opponent_score
+        type: number
+        title: Opponent Score
+        description: See int_team_game_results.opponent_score.
+
+      - name: is_interleague
+        sql: is_interleague
+        type: number
+        public: false
+
+      - name: season
+        sql: season
+        type: number
+        title: Season
+        description: See int_team_game_results.season.
+
+      - name: opponent_team_id
+        sql: opponent_team_id
+        type: number
+        public: false
+        description: See int_team_game_results.opponent_team_id.
+
+      - name: is_home
+        sql: is_home
+        type: number
+        title: Is Home
+        description: See int_team_game_results.is_home.
+
+      - name: start_hour
+        sql: start_hour
+        type: number
+        title: Start Hour
+        description: See int_team_game_results.start_hour.
+
+      - name: series_id
+        sql: series_id
+        type: number
+        public: false
+        description: See int_team_game_results.series_id.
+
+      - name: games_in_series
+        sql: games_in_series
+        type: number
+        title: Games in Series
+        description: See int_team_game_results.games_in_series.
+
+      - name: wins_to_date_venue
+        sql: wins_to_date_venue
+        type: number
+        title: Wins to Date Venue
+        description: team_id's cumulative wins at venue_id, through and including this game. Running total as of this row; filter to the row you want rather than summing.
+
+      - name: losses_to_date_venue
+        sql: losses_to_date_venue
+        type: number
+        title: Losses to Date Venue
+        description: team_id's cumulative losses at venue_id, through and including this game. Running total as of this row; filter to the row you want rather than summing.
+
+      - name: wins_to_date_opponent
+        sql: wins_to_date_opponent
+        type: number
+        title: Wins to Date Opponent
+        description: team_id's cumulative wins vs opponent_team_id while in this specific is_home state, through and including this game. Running total as of this row; filter to the row you want rather than summing.
+
+      - name: losses_to_date_opponent
+        sql: losses_to_date_opponent
+        type: number
+        title: Losses to Date Opponent
+        description: team_id's cumulative losses vs opponent_team_id while in this specific is_home state, through and including this game. Running total as of this row; filter to the row you want rather than summing.
+
+      - name: wins_to_date_doubleheader_n
+        sql: wins_to_date_doubleheader_n
+        type: number
+        title: Wins to Date Doubleheader N
+        description: Running total as of this row; filter to the row you want rather than summing.
+
+      - name: losses_to_date_doubleheader_n
+        sql: losses_to_date_doubleheader_n
+        type: number
+        title: Losses to Date Doubleheader N
+        description: Running total as of this row; filter to the row you want rather than summing.
+
+      - name: wins_to_date_doubleheader_y
+        sql: wins_to_date_doubleheader_y
+        type: number
+        title: Wins to Date Doubleheader Y
+        description: team_id's cumulative wins for this double_header value, through and including this game. Running total as of this row; filter to the row you want rather than summing.
+
+      - name: losses_to_date_doubleheader_y
+        sql: losses_to_date_doubleheader_y
+        type: number
+        title: Losses to Date Doubleheader Y
+        description: team_id's cumulative losses for this double_header value, through and including this game. Running total as of this row; filter to the row you want rather than summing.
+
+      - name: wins_to_date_doubleheader_s
+        sql: wins_to_date_doubleheader_s
+        type: number
+        title: Wins to Date Doubleheader S
+        description: Running total as of this row; filter to the row you want rather than summing.
+
+      - name: losses_to_date_doubleheader_s
+        sql: losses_to_date_doubleheader_s
+        type: number
+        title: Losses to Date Doubleheader S
+        description: Running total as of this row; filter to the row you want rather than summing.
+
+      - name: wins_to_date_day_night_day
+        sql: wins_to_date_day_night_day
+        type: number
+        title: Wins to Date Day Night Day
+        description: team_id's cumulative wins for this day_night value, through and including this game. Running total as of this row; filter to the row you want rather than summing.
+
+      - name: losses_to_date_day_night_day
+        sql: losses_to_date_day_night_day
+        type: number
+        title: Losses to Date Day Night Day
+        description: Running total as of this row; filter to the row you want rather than summing.
+
+      - name: wins_to_date_day_night_night
+        sql: wins_to_date_day_night_night
+        type: number
+        title: Wins to Date Day Night Night
+        description: Running total as of this row; filter to the row you want rather than summing.
+
+      - name: losses_to_date_day_night_night
+        sql: losses_to_date_day_night_night
+        type: number
+        title: Losses to Date Day Night Night
+        description: team_id's cumulative losses for this day_night value, through and including this game. Running total as of this row; filter to the row you want rather than summing.
+
+      - name: wins_to_date_start_hour
+        sql: wins_to_date_start_hour
+        type: number
+        title: Wins to Date Start Hour
+        description: team_id's cumulative wins for this start_hour, through and including this game. Running total as of this row; filter to the row you want rather than summing.
+
+      - name: losses_to_date_start_hour
+        sql: losses_to_date_start_hour
+        type: number
+        title: Losses to Date Start Hour
+        description: team_id's cumulative losses for this start_hour, through and including this game. Running total as of this row; filter to the row you want rather than summing.
+
+      - name: wins_to_date_interleague
+        sql: wins_to_date_interleague
+        type: number
+        title: Wins to Date Interleague
+        description: team_id's cumulative wins for this is_interleague flag, through and including this game. Running total as of this row; filter to the row you want rather than summing.
+
+      - name: losses_to_date_interleague
+        sql: losses_to_date_interleague
+        type: number
+        title: Losses to Date Interleague
+        description: team_id's cumulative losses for this is_interleague flag, through and including this game. Running total as of this row; filter to the row you want rather than summing.
+
+      - name: wins_to_date_series
+        sql: wins_to_date_series
+        type: number
+        title: Wins to Date Series
+        description: team_id's cumulative wins within this specific series (opponent_team_id + is_home + series_id), through and including this game. Running total as of this row; filter to the row you want rather than summing.
+
+      - name: losses_to_date_series
+        sql: losses_to_date_series
+        type: number
+        title: Losses to Date Series
+        description: team_id's cumulative losses within this specific series (opponent_team_id + is_home + series_id), through and including this game. Running total as of this row; filter to the row you want rather than summing.
+
+      - name: wins_to_date_games_in_series
+        sql: wins_to_date_games_in_series
+        type: number
+        title: Wins to Date Games in Series
+        description: team_id's cumulative wins in series of this length (games_in_series), through and including this game. Running total as of this row; filter to the row you want rather than summing.
+
+      - name: losses_to_date_games_in_series
+        sql: losses_to_date_games_in_series
+        type: number
+        title: Losses to Date Games in Series
+        description: team_id's cumulative losses in series of this length (games_in_series), through and including this game. Running total as of this row; filter to the row you want rather than summing.
+
     measures:
       - name: count
         type: count
+
+      # Added for the new model columns (Nov 2026 models).
+      - name: total_team_runs
+        sql: team_score
+        type: sum
+        title: Total Team Runs
+
+      - name: total_opponent_runs
+        sql: opponent_score
+        type: sum
+        title: Total Opponent Runs
+
+      - name: total_interleague_games
+        sql: is_interleague
+        type: sum
+        title: Interleague Games
+        description: See int_team_game_results.is_interleague.
+
 
 
 

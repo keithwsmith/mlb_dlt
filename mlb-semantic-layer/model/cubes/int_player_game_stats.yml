@@ -5,12 +5,9 @@ cubes:
 
     joins:
       - name: dim_teams
-        # FAN-OUT RISK: no season column currently exposed here to
-        # complete dim_teams' real (team_id, season) compound key. This
-        # cube also looks like an unreviewed auto-scaffold overall (most
-        # of int_player_game_stats.sql's numeric stat columns are
-        # missing) -- needs a proper pass like int_pitches_enriched got.
-        sql: "{CUBE}.team_id = {dim_teams.team_id}"
+        # Compound join on (team_id, season), dim_teams\' real key. season is
+        # exposed in this cube now, which removes the earlier fan-out risk.
+        sql: "{CUBE}.team_id = {dim_teams.team_id} AND {CUBE}.season = {dim_teams.season}"
         relationship: many_to_one
 
     dimensions:
@@ -84,9 +81,167 @@ cubes:
         sql: game_datetime
         type: time
 
+      # Added for the new model columns (Nov 2026 models).
+      - name: season
+        sql: season
+        type: number
+        title: Season
+        description: Season year the game was played in.
+
+      - name: opponent_team_id
+        sql: opponent_team_id
+        type: number
+        public: false
+        description: The team on the other side of this game, derived from is_home vs. dim_games' home/away team ids (see model header assumption
+
+      - name: start_hour
+        sql: start_hour
+        type: number
+        title: Start Hour
+        description: Hour-of-day (24-hour, 0-23) of first pitch, parsed the same way as int_team_game_results.start_hour (see that column for details). NULL when first_pitch couldn't be parsed or was never captured for the game.
+
+      - name: load_id
+        sql: load_id
+        type: string
+        public: false
+
     measures:
       - name: count
         type: count
+
+      # Added for the new model columns (Nov 2026 models).
+      - name: total_pitching_outs_recorded
+        sql: pitching_outs_recorded
+        type: sum
+        title: Pitching Outs Recorded
+        description: 'pitching_innings_pitched converted from MLB''s fractional-outs notation (e.g. ''6.1'' = 6 innings + 1 out) into a raw outs count (whole_innings*3 + partial_outs), so it can be safely SUMmed downstream -- see model header assumption #2 for why summing the raw notation directly would silently produce wrong totals. NULL for any row where the player didn''t pitch.'
+
+      - name: total_pitching_hits_allowed
+        sql: pitching_hits_allowed
+        type: sum
+        title: Pitching Hits Allowed
+        description: Hits allowed while pitching in this game. NULL if player_id didn't pitch.
+
+      - name: total_pitching_runs_allowed
+        sql: pitching_runs_allowed
+        type: sum
+        title: Pitching Runs Allowed
+        description: Runs allowed while pitching in this game. NULL if player_id didn't pitch.
+
+      - name: total_pitching_earned_runs
+        sql: pitching_earned_runs
+        type: sum
+        title: Pitching Earned Runs
+        description: Earned runs allowed while pitching in this game. NULL if player_id didn't pitch.
+
+      - name: total_pitching_walks
+        sql: pitching_walks
+        type: sum
+        title: Pitching Walks
+        description: Walks issued while pitching in this game. NULL if player_id didn't pitch.
+
+      - name: total_pitching_strikeouts
+        sql: pitching_strikeouts
+        type: sum
+        title: Pitching Strikeouts
+        description: Strikeouts recorded while pitching in this game. NULL if player_id didn't pitch.
+
+      - name: total_pitching_home_runs_allowed
+        sql: pitching_home_runs_allowed
+        type: sum
+        title: Pitching Home Runs Allowed
+        description: Home runs allowed while pitching in this game. NULL if player_id didn't pitch.
+
+      - name: total_fielding_putouts
+        sql: fielding_putouts
+        type: sum
+        title: Fielding Putouts
+        description: Putouts recorded in this game. NULL if player_id didn't appear on defense.
+
+      - name: total_fielding_assists
+        sql: fielding_assists
+        type: sum
+        title: Fielding Assists
+        description: Assists recorded in this game. NULL if player_id didn't appear on defense.
+
+      - name: total_fielding_errors
+        sql: fielding_errors
+        type: sum
+        title: Fielding Errors
+        description: Errors committed in this game. NULL if player_id didn't appear on defense.
+
+      - name: total_fielding_chances
+        sql: fielding_chances
+        type: sum
+        title: Fielding Chances
+        description: Total fielding chances (putouts + assists + errors) in this game. NULL if player_id didn't appear on defense.
+
+      - name: total_batting_at_bats
+        sql: batting_at_bats
+        type: sum
+        title: Batting At Bats
+        description: At-bats in this game. NULL if player_id didn't appear as a batter.
+
+      - name: total_batting_runs
+        sql: batting_runs
+        type: sum
+        title: Batting Runs
+        description: Runs scored in this game. NULL if player_id didn't appear as a batter.
+
+      - name: total_batting_hits
+        sql: batting_hits
+        type: sum
+        title: Batting Hits
+        description: Hits in this game. NULL if player_id didn't appear as a batter.
+
+      - name: total_batting_doubles
+        sql: batting_doubles
+        type: sum
+        title: Batting Doubles
+        description: Doubles in this game. NULL if player_id didn't appear as a batter.
+
+      - name: total_batting_triples
+        sql: batting_triples
+        type: sum
+        title: Batting Triples
+        description: Triples in this game. NULL if player_id didn't appear as a batter.
+
+      - name: total_batting_home_runs
+        sql: batting_home_runs
+        type: sum
+        title: Batting Home Runs
+        description: Home runs in this game. NULL if player_id didn't appear as a batter.
+
+      - name: total_batting_rbi
+        sql: batting_rbi
+        type: sum
+        title: Batting RBI
+        description: RBI in this game. NULL if player_id didn't appear as a batter.
+
+      - name: total_batting_walks
+        sql: batting_walks
+        type: sum
+        title: Batting Walks
+        description: Walks drawn in this game. NULL if player_id didn't appear as a batter.
+
+      - name: total_batting_strikeouts
+        sql: batting_strikeouts
+        type: sum
+        title: Batting Strikeouts
+        description: Strikeouts (as a batter) in this game. NULL if player_id didn't appear as a batter.
+
+      - name: total_batting_stolen_bases
+        sql: batting_stolen_bases
+        type: sum
+        title: Batting Stolen Bases
+        description: Stolen bases in this game. NULL if player_id didn't appear as a batter/baserunner.
+
+      - name: total_batting_left_on_base
+        sql: batting_left_on_base
+        type: sum
+        title: Batting Left On Base
+        description: Runners left on base while player_id was batting, in this game. NULL if player_id didn't appear as a batter.
+
 
     pre_aggregations:
       # Pre-aggregation definitions go here.

@@ -1,0 +1,84 @@
+cubes:
+  - name: dim_person
+    sql_table: silver.dim_person
+    data_source: default
+    title: Person
+    description: 'One row per MLB person id: players (MLB and minor league, from dim_player) plus coaches and managers (dw.team_coaches). Flags show which roles a person has held.'
+
+    joins: []
+
+    dimensions:
+      - name: person_key
+        sql: person_key
+        type: string
+        primary_key: true
+        public: false
+        description: Surrogate key from person_id.
+
+      - name: person_id
+        sql: person_id
+        type: number
+        public: false
+        description: MLB person id.
+
+      - name: full_name
+        sql: full_name
+        type: string
+        title: Full Name
+        description: Person's full name.
+
+      - name: is_player
+        sql: is_player
+        type: number
+        title: Is Player
+        description: 1 if the person appears in dim_player.
+
+      - name: is_coach
+        sql: is_coach
+        type: number
+        title: Is Coach
+        description: 1 if the person appears on any coaching staff in dw.team_coaches (managers included).
+
+      - name: is_manager
+        sql: is_manager
+        type: number
+        title: Is Manager
+        description: 1 if the person has held the Manager job (job_id MNGR).
+
+      - name: is_other
+        sql: is_other
+        type: number
+        title: Is Other
+
+      - name: person_type
+        sql: person_type
+        type: string
+        title: Person Type
+
+      - name: birth_date
+        sql: birth_date
+        type: time
+        title: Birth Date
+
+      - name: birth_country
+        sql: birth_country
+        type: number
+        title: Birth Country
+
+      - name: death_date
+        sql: death_date
+        type: time
+        title: Death Date
+
+      - name: mlb_debut_date
+        sql: mlb_debut_date
+        type: time
+        title: MLB Debut Date
+
+    measures:
+      - name: count
+        type: count
+        title: Row Count
+
+    pre_aggregations:
+      # None yet -- add once a query pattern is known.

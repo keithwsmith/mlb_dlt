@@ -529,6 +529,7 @@ def get_venue_ids_from_dw() -> list:
     """
     queries = [
         "SELECT DISTINCT venue__id FROM dw.games WHERE venue__id IS NOT NULL",
+        "SELECT DISTINCT venue__id FROM dw.milb_games WHERE venue__id IS NOT NULL",
         "SELECT DISTINCT venue__id FROM dw.teams WHERE venue__id IS NOT NULL",
         "SELECT DISTINCT spring_venue__id FROM dw.teams WHERE spring_venue__id IS NOT NULL",
         "SELECT DISTINCT venue__id FROM dw.milb_teams WHERE venue__id IS NOT NULL",
@@ -1138,6 +1139,100 @@ def milb_players_resource(start_year: int = None, end_year: int = None):
                     yield rows
 
 
+# ----------------------------
+# Minor league rosters
+# ----------------------------
+# /teams/{id}/roster works for any team id, minor league clubs included.
+# dw.rosters holds MLB 40-man rosters only, so minor league rosters go in
+# their own table, dw.milb_rosters (one row per player per team per season).
+# Unlike dw.milb_players, whose current_team_* columns are the player's team
+# TODAY, this records which affiliate a player was on in each season.
+MILB_ROSTER_TYPE = "fullSeason"   # everyone on the roster at any point that season ("active" = current roster only)
+
+
+def fetch_team_roster(team: dict, sport_id: int, season: int) -> list:
+    """One flat row per player on one minor league team's roster for a season."""
+    data = get_json(f"{BASE_URL}teams/{team['id']}/roster",
+                    {"season": season, "rosterType": MILB_ROSTER_TYPE})
+    rows = []
+    for entry in data.get("roster", []):
+        person = entry.get("person") or {}
+        pos = entry.get("position") or {}
+        status = entry.get("status") or {}
+        if person.get("id") is None:
+            continue
+        rows.append({
+            "season": season,
+            "sport_id": sport_id,
+            "level": COACH_SPORT_IDS.get(sport_id),
+            "team_id": team.get("id"),
+            "team_name": team.get("name"),
+            "parent_org_id": team.get("parentOrgId"),
+            "person_id": person.get("id"),
+            "full_name": person.get("fullName"),
+            "jersey_number": entry.get("jerseyNumber"),
+            "position_code": pos.get("code"),
+            "position_name": pos.get("name"),
+            "position_abbreviation": pos.get("abbreviation"),
+            "status_code": status.get("code"),
+            "status_description": status.get("description"),
+            "roster_type": MILB_ROSTER_TYPE,
+        })
+    return rows
+
+
+@dlt.resource(name="milb_rosters", write_disposition="merge",
+              primary_key=["team_id", "season", "person_id"])
+def milb_rosters_resource(start_year: int = None, end_year: int = None):
+    """
+    Minor league rosters, one row per player per team per season, for every
+    level in COACH_SPORT_IDS except MLB (dw.rosters holds MLB). Defaults to
+    the current season; --start-year/--end-year backfills a range. A player
+    who moved between affiliates gets one row for each team.
+
+        python mlb_load.py milb_rosters
+        python mlb_load.py milb_rosters --start-year 2021 --end-year 2025
+
+    Coverage is best for recent AAA through Rookie seasons; older seasons and
+    the independent / international / winter levels may return little or
+    nothing (those teams just log 0 rows).
+    """
+    current_year = datetime.now().year
+    start_year = start_year or current_year
+    end_year = end_year or start_year
+
+    for year in range(start_year, end_year + 1):
+        team_jobs = [
+            (team, sport_id)
+            for sport_id in COACH_SPORT_IDS if sport_id != 1
+            for team in get_teams_for_sport(sport_id, year) if team.get("id")
+        ]
+        print(f"[milb_rosters] {year}: fetching rosters for {len(team_jobs)} teams")
+
+        batch = []
+        failed = 0
+        with ThreadPoolExecutor(max_workers=10) as executor:
+            futures = {
+                executor.submit(fetch_team_roster, team, sport_id, year): (team.get("id"), sport_id)
+                for team, sport_id in team_jobs
+            }
+            for future in as_completed(futures):
+                team_id, sport_id = futures[future]
+                try:
+                    batch.extend(future.result())
+                except Exception as e:
+                    failed += 1
+                    print(f"[milb_rosters] team {team_id} (sportId {sport_id}), {year} failed: {e}")
+
+        # The same player can't be on one team twice in a season; keep the
+        # last row if the API ever repeats one, so the merge key stays unique.
+        deduped = {(r["team_id"], r["season"], r["person_id"]): r for r in batch}
+        print(f"[milb_rosters] {year}: {len(deduped)} roster rows"
+              + (f", {failed} team(s) failed" if failed else ""))
+        if deduped:
+            yield list(deduped.values())
+
+
 def fetch_team_coaches(team: dict, sport_id: int, season: int) -> list:
     """One flat row per coach/job for a single team-season."""
     data = get_json(f"{BASE_URL}/teams/{team['id']}/coaches", {"season": season})
@@ -1254,6 +1349,7 @@ PERSON_ID_SOURCES = [
     "SELECT DISTINCT id FROM dw.mlbplayers",
     "SELECT DISTINCT player_id FROM dw.award_recipients",
     "SELECT DISTINCT id FROM dw.milb_players",
+    "SELECT DISTINCT person_id FROM dw.milb_rosters",
     "SELECT DISTINCT person__id FROM dw.rosters",
     "SELECT DISTINCT player__id FROM dw.player_stats",
     "SELECT DISTINCT player_id FROM dw.player_game_stats",
@@ -1474,6 +1570,81 @@ def games_resource(start_year: int = None, end_year: int = None):
                 status = game.get("status", {}).get("abstractGameState", "")
                 if status == "Final":
                     yield game
+
+
+# ----------------------------
+# Minor league games
+# ----------------------------
+# /schedule takes any sportId, so minor league games come from the same call
+# games_resource uses. They go in their own table, dw.milb_games, so dw.games
+# -- and everything keyed on it (play_events, umpires, game_details,
+# player_game_stats, dbt's fact_games) -- stays MLB-only.
+#
+# Default levels are the affiliated minors. Pass --sport-ids to add others
+# from COACH_SPORT_IDS (e.g. 17 winter leagues, 23 independent leagues).
+# 15 (Short-Season A) only has games before the 2021 reorganization; for
+# later seasons it simply returns nothing.
+MILB_GAME_SPORT_IDS = [11, 12, 13, 14, 15, 16]
+
+
+def fetch_milb_schedule(sport_id: int, season: int) -> list:
+    """Final, non-exhibition, non-All-Star games for one level and season."""
+    data = get_json(f"{BASE_URL}schedule", {"sportId": sport_id, "season": season})
+    games = []
+    for date in data.get("dates", []):
+        for game in date.get("games", []):
+            if game.get("gameType", "") in ("E", "A"):
+                continue
+            status = game.get("status") or {}
+            if status.get("detailedState", "") in ("Cancelled", "Postponed"):
+                continue
+            if status.get("abstractGameState", "") != "Final":
+                continue
+            game = dict(game)
+            game["sport_id"] = sport_id
+            game["level"] = COACH_SPORT_IDS.get(sport_id, "Other")
+            games.append(game)
+    return games
+
+
+@dlt.resource(name="milb_games", write_disposition="merge", primary_key=["game_pk"])
+def milb_games_resource(start_year: int = None, end_year: int = None, sport_ids: list = None):
+    """
+    Minor league games, one row per game (same shape as dw.games, plus
+    sport_id and level). Defaults to the current season, so the daily run
+    re-reads this season's schedule for each level and merges any new
+    Final games; --start-year/--end-year backfills a range.
+
+        python mlb_load.py milb_games
+        python mlb_load.py milb_games --start-year 2021 --end-year 2025
+        python mlb_load.py milb_games --sport-ids 11 12
+
+    Re-running is safe: rows merge on game_pk, which is unique across all
+    levels. A level/season that fails is logged and fetched again next run.
+    """
+    current_year = datetime.now().year
+    start_year = start_year or current_year
+    end_year = end_year or start_year
+    sport_ids = sport_ids or MILB_GAME_SPORT_IDS
+
+    for year in range(start_year, end_year + 1):
+        seen_pks = set()
+        with ThreadPoolExecutor(max_workers=len(sport_ids)) as executor:
+            futures = {executor.submit(fetch_milb_schedule, s, year): s for s in sport_ids}
+            for future in as_completed(futures):
+                sport_id = futures[future]
+                level = COACH_SPORT_IDS.get(sport_id, f"sportId {sport_id}")
+                try:
+                    games = future.result()
+                except Exception as e:
+                    print(f"[milb_games] {year} {level} (sportId {sport_id}) failed: {e}")
+                    continue
+                # A game_pk can appear on two dates (suspended / resumed games).
+                new = [g for g in games if g.get("gamePk") not in seen_pks]
+                seen_pks.update(g.get("gamePk") for g in new)
+                print(f"[milb_games] {year} {level} (sportId {sport_id}): {len(new)} final games")
+                if new:
+                    yield new
 
 
 def get_games_missing_umpires(start_year: int = 2023):
@@ -2229,6 +2400,8 @@ if __name__ == "__main__":
                         help="missing_teams only: team ids to look up (default: award-recipient teams missing from dim_teams)")
     parser.add_argument("--venue-ids", type=int, nargs="+", default=None,
                         help="venues only: venue ids to load (default: every venue id used in dw.games / dw.teams)")
+    parser.add_argument("--sport-ids", type=int, nargs="+", default=None,
+                        help="milb_games only: levels to load (default: 11 12 13 14 15 16 -- AAA through Rookie)")
     args = parser.parse_args()
 
     pipeline = dlt.pipeline(
@@ -2240,6 +2413,7 @@ if __name__ == "__main__":
     resources = {
         "play_events": lambda: play_events_resource(args.start_year, args.end_year, args.reload, args.max_games),
         "games": lambda: games_resource(args.start_year, args.end_year),
+        "milb_games": lambda: milb_games_resource(args.start_year, args.end_year, args.sport_ids),
         "seasons": lambda: seasons_resource(args.start_year, args.end_year),
         "teams": lambda: teams_resource(args.start_year, args.end_year),
         "venues": lambda: venues_resource(args.start_year, args.end_year, args.venue_ids),
@@ -2251,6 +2425,7 @@ if __name__ == "__main__":
         "milb_teams": lambda: milb_teams_resource(args.start_year, args.end_year),
         "missing_teams": lambda: missing_teams_resource(args.team_ids),
         "milb_players": lambda: milb_players_resource(args.start_year, args.end_year),
+        "milb_rosters": lambda: milb_rosters_resource(args.start_year, args.end_year),
         "coaches": lambda: coaches_resource(args.start_year, args.end_year),
         "people_details": lambda: people_details_resource(args.scope, args.refresh),
         "awards": award_recipients_resource,

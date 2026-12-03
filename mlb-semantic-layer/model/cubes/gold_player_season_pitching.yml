@@ -1,0 +1,297 @@
+cubes:
+  - name: gold_player_season_pitching
+    sql_table: gold.gold_player_season_pitching
+    data_source: default
+    title: Player Season Pitching
+    description: 'One row per pitcher per regular season: W-L-SV, innings, ERA, WHIP, K/9, BB/9, FIP, and pitch metrics (velocity, CSW%, whiff%, chase%). Box score from int_player_game_stats, decisions from dim_game_details, pitch metrics from mart_pitcher_game. All rates from season counts.'
+
+    joins:
+      - name: dim_season
+        sql: '{CUBE}.season = {dim_season.season}'
+        relationship: many_to_one
+
+    dimensions:
+      - name: is_qualified
+        sql: is_qualified
+        type: number
+        public: false
+
+      - name: season
+        sql: season
+        type: number
+        primary_key: true
+        title: Season
+        description: Season year.
+
+      - name: player_id
+        sql: player_id
+        type: number
+        primary_key: true
+        public: false
+        description: MLB player id.
+
+      - name: player_name
+        sql: player_name
+        type: string
+        title: Player Name
+        description: Pitcher name.
+
+      - name: pitcher_hand
+        sql: pitcher_hand
+        type: string
+        title: Pitcher Hand
+        description: Throwing hand (pitch data).
+
+      - name: last_team_id
+        sql: last_team_id
+        type: number
+        public: false
+        description: Team the pitcher finished the season with.
+
+      - name: last_team_name
+        sql: last_team_name
+        type: string
+        title: Last Team Name
+        description: Name of last_team_id.
+
+      - name: teams_played_for
+        sql: teams_played_for
+        type: number
+        title: Teams Played For
+        description: Number of teams the pitcher appeared for this season. Distinct count at this row's grain; not additive across rows.
+
+      - name: innings_pitched
+        sql: innings_pitched
+        type: number
+        title: Innings Pitched
+        description: Innings in baseball notation (6.2 = 6 and 2/3).
+
+      - name: innings_decimal
+        sql: innings_decimal
+        type: number
+        title: Innings Decimal
+        description: Innings as a number (outs / 3). Row-level value; do not sum or average across rows.
+
+      - name: fip
+        sql: fip
+        type: number
+        title: FIP
+        description: (13 x HR + 3 x (BB + HBP) - 2 x SO) / IP + league FIP constant.
+
+      - name: strikeout_pct
+        sql: strikeout_pct
+        type: number
+        title: Strikeout %
+        description: Strikeouts / batters faced (pitch data). Row-level value; do not sum or average across rows.
+
+      - name: walk_pct
+        sql: walk_pct
+        type: number
+        title: Walk %
+        description: Walks / batters faced (pitch data). Row-level value; do not sum or average across rows.
+
+      - name: strike_pct
+        sql: strike_pct
+        type: number
+        title: Strike %
+        description: Strikes / pitches. Row-level value; do not sum or average across rows.
+
+      - name: csw_pct
+        sql: csw_pct
+        type: number
+        title: CSW %
+        description: (Called strikes + whiffs) / pitches -- standard CSW%. Row-level value; do not sum or average across rows.
+
+      - name: whiff_pct
+        sql: whiff_pct
+        type: number
+        title: Whiff %
+        description: Whiffs / swings. Row-level value; do not sum or average across rows.
+
+      - name: chase_pct
+        sql: chase_pct
+        type: number
+        title: Chase %
+        description: Swings at pitches outside the zone / pitches outside the zone. Row-level value; do not sum or average across rows.
+
+      - name: zone_pct
+        sql: zone_pct
+        type: number
+        title: Zone %
+        description: Pitches in the zone / tracked pitches. Row-level value; do not sum or average across rows.
+
+      - name: first_pitch_strike_pct
+        sql: first_pitch_strike_pct
+        type: number
+        title: First Pitch Strike %
+        description: First-pitch strikes / first pitches. Row-level value; do not sum or average across rows.
+
+      - name: avg_velo
+        sql: avg_velo
+        type: number
+        title: Avg Velo
+        description: Average velocity (mph), weighted by tracked pitches per game. Row-level value; do not sum or average across rows.
+
+      - name: avg_spin_rate
+        sql: avg_spin_rate
+        type: number
+        title: Avg Spin Rate
+        description: Average spin rate (rpm), weighted by tracked pitches per game. Row-level value; do not sum or average across rows.
+
+    measures:
+      - name: count
+        type: count
+        title: Row Count
+
+      - name: games
+        sql: games
+        type: sum
+        title: Games
+        description: Games pitched.
+
+      - name: wins
+        sql: wins
+        type: sum
+        title: Wins
+        description: Wins (pitcher of record).
+
+      - name: losses
+        sql: losses
+        type: sum
+        title: Losses
+        description: Losses (pitcher of record).
+
+      - name: saves
+        sql: saves
+        type: sum
+        title: Saves
+        description: Saves.
+
+      - name: outs_recorded
+        sql: outs_recorded
+        type: sum
+        title: Outs Recorded
+        description: Outs recorded.
+
+      - name: hits_allowed
+        sql: hits_allowed
+        type: sum
+        title: Hits Allowed
+        description: Hits allowed.
+
+      - name: runs_allowed
+        sql: runs_allowed
+        type: sum
+        title: Runs Allowed
+        description: Runs allowed.
+
+      - name: earned_runs
+        sql: earned_runs
+        type: sum
+        title: Earned Runs
+        description: Earned runs allowed.
+
+      - name: walks
+        sql: walks
+        type: sum
+        title: Walks
+        description: Walks allowed.
+
+      - name: strikeouts
+        sql: strikeouts
+        type: sum
+        title: Strikeouts
+        description: Strikeouts.
+
+      - name: home_runs_allowed
+        sql: home_runs_allowed
+        type: sum
+        title: Home Runs Allowed
+        description: Home runs allowed.
+
+      - name: hit_batters
+        sql: hit_batters
+        type: sum
+        title: Hit Batters
+        description: Batters hit by a pitch (pitch data).
+
+      - name: tracked_games
+        sql: tracked_games
+        type: sum
+        title: Tracked Games
+        description: Games with pitch-tracking data (coverage for the columns below).
+
+      - name: batters_faced
+        sql: batters_faced
+        type: sum
+        title: Batters Faced
+        description: Batters faced (pitch data).
+
+      - name: total_pitches
+        sql: total_pitches
+        type: sum
+        title: Total Pitches
+        description: Pitches thrown.
+
+      - name: team_games
+        sql: team_games
+        type: sum
+        title: Team Games
+        description: Games played by last_team_id this season.
+
+      - name: qualified_players
+        sql: is_qualified
+        type: sum
+        title: Qualified Players
+        description: 1 if outs >= 3 x team_games (ERA-title qualified).
+
+      - name: era
+        sql: 1.0 * (9.0 * {earned_runs}) / NULLIF(({outs_recorded} / 3.0), 0)
+        type: number
+        title: ERA
+        description: 9 x ER / IP. Re-computed from the summed components, so it stays correct at any grouping.
+
+      - name: whip
+        sql: 1.0 * ({walks} + {hits_allowed}) / NULLIF(({outs_recorded} / 3.0), 0)
+        type: number
+        title: WHIP
+        description: (BB + H) / IP. Re-computed from the summed components, so it stays correct at any grouping.
+
+      - name: strikeouts_per_9
+        sql: 1.0 * (9.0 * {strikeouts}) / NULLIF(({outs_recorded} / 3.0), 0)
+        type: number
+        title: Strikeouts per 9
+        description: 9 x SO / IP. Re-computed from the summed components, so it stays correct at any grouping.
+
+      - name: walks_per_9
+        sql: 1.0 * (9.0 * {walks}) / NULLIF(({outs_recorded} / 3.0), 0)
+        type: number
+        title: Walks per 9
+        description: 9 x BB / IP. Re-computed from the summed components, so it stays correct at any grouping.
+
+      - name: home_runs_per_9
+        sql: 1.0 * (9.0 * {home_runs_allowed}) / NULLIF(({outs_recorded} / 3.0), 0)
+        type: number
+        title: Home Runs per 9
+        description: 9 x HR / IP. Re-computed from the summed components, so it stays correct at any grouping.
+
+      - name: strikeout_to_walk
+        sql: 1.0 * {strikeouts} / NULLIF({walks}, 0)
+        type: number
+        title: Strikeout to Walk
+        description: SO / BB. Re-computed from the summed components, so it stays correct at any grouping.
+
+      - name: pitches_per_inning
+        sql: 1.0 * {total_pitches} / NULLIF(({outs_recorded} / 3.0), 0)
+        type: number
+        title: Pitches per Inning
+        description: Pitches / IP. Re-computed from the summed components, so it stays correct at any grouping.
+
+      - name: max_velo
+        sql: max_velo
+        type: max
+        title: Max Velo
+        description: Fastest pitch of the season (mph). Highest row-level value.
+
+    pre_aggregations:
+      # None yet -- add once a query pattern is known.

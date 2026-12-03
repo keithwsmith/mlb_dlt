@@ -65,13 +65,52 @@
 
     Adding earlier minor league versions renumbers version_number for many
     players, so player_version_key changes again on the first build.
+
+    MINOR LEAGUE ROSTERS (this revision):
+
+    9. Minor league rows take the affiliate and roster status from
+       stg_milb_rosters (dw.milb_rosters), matched on player, season and
+       level. dw.milb_players.current_team_id is the player's club TODAY,
+       so for past seasons it named the wrong affiliate; the roster says
+       which club he was on that season. Falls back to milb_players when
+       the player isn't on a loaded roster.
+
+   10. status__code / status_description are now filled for minor league
+       rows from the roster (they were NULL). status__code is part of
+       change_hash, so this can add versions and renumber version_number
+       (player_version_key) again on the first build.
+
+   11. Players on a minor league roster with no dw.milb_players row for
+       that season and level are added from the roster, so they are in
+       the dimension too. position__type is NULL for them (the roster
+       has no position type).
 #}
 
+
+-- 0a. One minor league roster row per player, season and level. A player
+--     on two affiliates at the same level in a season (traded within the
+--     level) keeps the active-status row, then the latest load.
+with milb_roster as (
+    select *
+    from (
+        select
+            *,
+            row_number() over (
+                partition by player_id, season, sport_id
+                order by case when status__code = 'A' then 0 else 1 end,
+                         _dlt_load_id desc,
+                         affiliate_team_id
+            ) as rn
+        from {{ ref('stg_milb_rosters') }}
+        where sport_id is not null
+    ) x
+    where rn = 1
+),
 
 -- 0. MLB rosters and minor league players in one shape.
 --    level_rank: 1 = MLB, then the minor league sport_id (11 AAA ... 16 Rookie),
 --    so a lower number is a higher level.
-with roster_union as (
+roster_union as (
     select
         cast(player_id as bigint)                as player_id,
         cast(full_name as nvarchar(255))         as full_name,
@@ -94,23 +133,58 @@ with roster_union as (
     union all
 
     select
-        cast(player_id as bigint),
-        cast(full_name as nvarchar(255)),
-        cast(team_id as bigint),
-        cast(affiliate_team_id as bigint),
-        cast(affiliate_team_name as nvarchar(255)),
-        cast(jersey_number as nvarchar(20)),
-        cast(position__code as nvarchar(20)),
-        cast(position__name as nvarchar(100)),
-        cast(position__type as nvarchar(100)),
-        cast(position__abbreviation as nvarchar(20)),
-        cast(null as nvarchar(20)),              -- no roster status for minor leaguers
-        cast(null as nvarchar(255)),
-        cast(season as int),
-        cast(level as nvarchar(20)),
-        cast(sport_id as int),
-        cast(_dlt_load_id as nvarchar(64))
-    from {{ ref('stg_milb_players') }}
+        cast(p.player_id as bigint),
+        cast(p.full_name as nvarchar(255)),
+        cast(coalesce(p.team_id, r.team_id) as bigint),
+        -- the affiliate he was on THAT season, from the roster when loaded
+        cast(coalesce(r.affiliate_team_id, p.affiliate_team_id) as bigint),
+        cast(coalesce(r.affiliate_team_name, p.affiliate_team_name) as nvarchar(255)),
+        cast(coalesce(r.jersey_number, p.jersey_number) as nvarchar(20)),
+        cast(p.position__code as nvarchar(20)),
+        cast(p.position__name as nvarchar(100)),
+        cast(p.position__type as nvarchar(100)),
+        cast(p.position__abbreviation as nvarchar(20)),
+        cast(r.status__code as nvarchar(20)),    -- NULL when not on a loaded roster
+        cast(r.status_description as nvarchar(255)),
+        cast(p.season as int),
+        cast(p.level as nvarchar(20)),
+        cast(p.sport_id as int),
+        cast(p._dlt_load_id as nvarchar(64))
+    from {{ ref('stg_milb_players') }} p
+    left join milb_roster r
+        on  r.player_id = p.player_id
+        and r.season    = p.season
+        and r.sport_id  = p.sport_id
+
+    union all
+
+    -- on a minor league roster but not in dw.milb_players for that
+    -- season and level
+    select
+        cast(r.player_id as bigint),
+        cast(r.full_name as nvarchar(255)),
+        cast(r.team_id as bigint),
+        cast(r.affiliate_team_id as bigint),
+        cast(r.affiliate_team_name as nvarchar(255)),
+        cast(r.jersey_number as nvarchar(20)),
+        cast(r.position__code as nvarchar(20)),
+        cast(r.position__name as nvarchar(100)),
+        cast(null as nvarchar(100)),             -- roster has no position type
+        cast(r.position__abbreviation as nvarchar(20)),
+        cast(r.status__code as nvarchar(20)),
+        cast(r.status_description as nvarchar(255)),
+        cast(r.season as int),
+        cast(r.level as nvarchar(20)),
+        cast(r.sport_id as int),
+        cast(r._dlt_load_id as nvarchar(64))
+    from milb_roster r
+    where not exists (
+        select 1
+        from {{ ref('stg_milb_players') }} p
+        where p.player_id = r.player_id
+          and p.season    = r.season
+          and p.sport_id  = r.sport_id
+    )
 ),
 
 

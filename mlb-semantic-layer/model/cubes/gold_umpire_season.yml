@@ -1,0 +1,126 @@
+cubes:
+  - name: gold_umpire_season
+    sql_table: gold.gold_umpire_season
+    data_source: default
+    title: Umpire Season
+    description: 'One row per home-plate umpire per regular season: games, called strikes outside the zone, missed calls (and which side they favoured), and replay challenge results. Rates from season totals.'
+
+    joins:
+      - name: dim_season
+        sql: '{CUBE}.season = {dim_season.season}'
+        relationship: many_to_one
+
+    dimensions:
+      - name: season
+        sql: season
+        type: number
+        primary_key: true
+        title: Season
+        description: Season year.
+
+      - name: official_id
+        sql: official_id
+        type: number
+        primary_key: true
+        public: false
+        description: Umpire id.
+
+      - name: umpire_name
+        sql: umpire_name
+        type: string
+        title: Umpire Name
+        description: Umpire name.
+
+      - name: missed_calls
+        sql: missed_calls
+        type: number
+        title: Missed Calls
+        description: Total missed calls.
+
+      - name: net_favor_pitcher
+        sql: net_favor_pitcher
+        type: number
+        title: Net Favor Pitcher
+        description: Favor-pitcher minus favor-batter missed calls (positive = pitcher-friendly).
+
+    measures:
+      - name: count
+        type: count
+        title: Row Count
+
+      - name: games_behind_plate
+        sql: games_behind_plate
+        type: sum
+        title: Games Behind Plate
+        description: Regular-season games as home-plate umpire.
+
+      - name: tracked_games
+        sql: tracked_games
+        type: sum
+        title: Tracked Games
+        description: Of those, games with pitch-tracking data.
+
+      - name: called_strikes_outside_zone
+        sql: called_strikes_outside_zone
+        type: sum
+        title: Called Strikes Outside Zone
+        description: Called strikes on pitches outside the zone.
+
+      - name: tracked_pitches
+        sql: tracked_pitches
+        type: sum
+        title: Tracked Pitches
+        description: Tracked pitches in the umpire's games.
+
+      - name: missed_calls_favor_pitcher
+        sql: missed_calls_favor_pitcher
+        type: sum
+        title: Missed Calls Favor Pitcher
+        description: Missed calls that helped the pitcher.
+
+      - name: missed_calls_favor_batter
+        sql: missed_calls_favor_batter
+        type: sum
+        title: Missed Calls Favor Batter
+        description: Missed calls that helped the batter.
+
+      - name: challenges
+        sql: challenges
+        type: sum
+        title: Challenges
+        description: Replay challenges in the umpire's games.
+
+      - name: overturned_challenges
+        sql: overturned_challenges
+        type: sum
+        title: Overturned Challenges
+        description: Challenges overturned.
+
+      - name: upheld_challenges
+        sql: upheld_challenges
+        type: sum
+        title: Upheld Challenges
+        description: Challenges upheld.
+
+      - name: called_strikes_outside_zone_per_game
+        sql: 1.0 * {called_strikes_outside_zone} / NULLIF({games_behind_plate}, 0)
+        type: number
+        title: Called Strikes Outside Zone per Game
+        description: called_strikes_outside_zone / games_behind_plate. Re-computed from the summed components, so it stays correct at any grouping.
+
+      - name: missed_call_rate
+        sql: 1.0 * ({missed_calls_favor_pitcher} + {missed_calls_favor_batter}) / NULLIF({tracked_pitches}, 0)
+        type: number
+        title: Missed Call Rate
+        format: percent
+        description: missed_calls / tracked_pitches. Re-computed from the summed components, so it stays correct at any grouping.
+
+      - name: overturn_rate
+        sql: 1.0 * {overturned_challenges} / NULLIF({challenges}, 0)
+        type: number
+        title: Overturn Rate
+        format: percent
+        description: overturned_challenges / challenges. Re-computed from the summed components, so it stays correct at any grouping.
+
+    pre_aggregations:
+      # None yet -- add once a query pattern is known.

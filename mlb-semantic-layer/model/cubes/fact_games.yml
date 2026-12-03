@@ -419,6 +419,12 @@ cubes:
         type: time
         public: false
 
+      # Added for the new model columns (Nov 2026 models).
+      - name: has_box_score
+        sql: has_box_score
+        type: number
+        public: false
+
     measures:
       - name: count
         type: count
@@ -506,6 +512,43 @@ cubes:
         sql: away_pitching_strikeouts
         type: sum
         title: "Total Away Team Pitching Strikeouts"
+
+      # Added for the new model columns (Nov 2026 models).
+      - name: total_home_at_bats
+        sql: home_at_bats
+        type: sum
+        title: Home At Bats
+
+      - name: total_away_at_bats
+        sql: away_at_bats
+        type: sum
+        title: Away At Bats
+
+      - name: total_home_pitching_outs
+        sql: home_pitching_outs
+        type: sum
+        title: Home Pitching Outs
+
+      - name: total_away_pitching_outs
+        sql: away_pitching_outs
+        type: sum
+        title: Away Pitching Outs
+
+      - name: total_home_errors
+        sql: home_errors
+        type: sum
+        title: Home Errors
+
+      - name: total_away_errors
+        sql: away_errors
+        type: sum
+        title: Away Errors
+
+      - name: total_games_with_box_score
+        sql: has_box_score
+        type: sum
+        title: Games With Box Score
+
 
     pre_aggregations:
       # Real fact-shaped table with a resolved date key -- good rollup

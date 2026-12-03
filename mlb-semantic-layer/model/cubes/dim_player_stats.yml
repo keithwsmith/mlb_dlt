@@ -79,6 +79,22 @@ cubes:
         type: time
         title: "Game Date"
 
+      # Text copies of game_date (added Dec 2026). The app uses these instead of a
+      # day/month time dimension, which came back as null through Cube's REST API
+      # on this deployment (every month-by-month / per-game date was None).
+      # CONVERT style 23 = yyyy-mm-dd; char(7) keeps yyyy-mm.
+      - name: game_day
+        sql: "CONVERT(char(10), {CUBE}.game_date, 23)"
+        type: string
+        title: "Game Day"
+        description: "Game date as text, yyyy-mm-dd. Use for per-game lists."
+
+      - name: game_month
+        sql: "CONVERT(char(7), {CUBE}.game_date, 23)"
+        type: string
+        title: "Game Month"
+        description: "Game month as text, yyyy-mm. Use for month-by-month totals."
+
       - name: game_datetime
         sql: game_datetime
         type: time
@@ -467,7 +483,11 @@ cubes:
         # DOUBLE is well-supported by Cube Store, so cast to that instead
         # and use ROUND on the resulting double for the same 3-decimal
         # display precision.
-        sql: "ROUND(CAST({total_batting_hits} AS DOUBLE) / NULLIF({total_batting_at_bats}, 0) * 1000) / 1000"
+        # FIX (2026-12-01): SQL Server has no DOUBLE type, so the CAST above failed
+        # with "Incorrect syntax near ')'" whenever the query went straight to
+        # SQL Server instead of the rollup. Multiplying by 1.0 gives a decimal
+        # result in both SQL Server and Cube Store, with no CAST at all.
+        sql: "ROUND(1.0 * {total_batting_hits} / NULLIF({total_batting_at_bats}, 0), 3)"
         # Does NOT need to be listed in the pre-aggregation's own
         # "measures" below -- Cube derives calculated measures like this
         # one from the underlying total_batting_hits/total_batting_at_bats
@@ -504,7 +524,8 @@ cubes:
         # (400) on every query that touches the measure. DOUBLE is well
         # -supported, so cast to that and use ROUND on the resulting
         # double for the same 3-decimal display precision.
-        sql: "ROUND((CAST({total_fielding_putouts} AS DOUBLE) + CAST({total_fielding_assists} AS DOUBLE)) / NULLIF({total_fielding_chances}, 0) * 1000) / 1000"
+        # FIX (2026-12-01): no DOUBLE type in SQL Server -- see total_batting_avg.
+        sql: "ROUND(1.0 * ({total_fielding_putouts} + {total_fielding_assists}) / NULLIF({total_fielding_chances}, 0), 3)"
         # Does NOT need to be listed in the pre-aggregation's own
         # "measures" below -- total_fielding_putouts/total_fielding_
         # assists/total_fielding_chances are already present in the
@@ -513,131 +534,151 @@ cubes:
         # Adding it there directly isn't valid anyway (a ratio can't
         # itself be pre-summed).
 
-    pre_aggregations:
-      # CONFIRMED ROOT CAUSE (2026-09-04): this cube had NO pre-aggregations,
-      # so every query -- including a narrow "one player vs one opponent in
-      # one season" filter -- ran live against the underlying warehouse over
-      # the full one-row-per-player-per-game fact table. Under a 50-question
-      # back-to-back batch (results_20260904_120431.json), that surfaced as
-      # "operation timed out for an unknown reason" and eventually
-      # "insufficient system memory in resource pool 'default'" -- both are
-      # the warehouse's own resource-governor rejections, not Cube or the
-      # LLM, and the run ended with the app process itself unreachable.
-      # is_home/opponent_team_name filters are exactly the "concrete query
-      # pattern" the old comment here was waiting on -- see hitters.json /
-      # PLAYER_STATS_TEST_QUESTIONS, which are almost entirely
-      # player-vs-opponent-in-a-season lookups.
-      #
-      # Rollup grain: one row per (player, team, opponent, season, game
-      # type) -- matches every total_* measure's natural grouping and
-      # covers player-vs-opponent, team-vs-opponent (no player_name in a
-      # query still rolls up correctly through this same table), and
-      # plain season-totals queries (opponent_team_name simply isn't
-      # filtered/grouped in the query, which Cube can still answer from a
-      # pre-agg that has it as an extra dimension). Does NOT cover
-      # game_date-level questions (per-game listings, date-range filters)
-      # -- those still need the raw table; keeping this rollup at
-      # game-omitted grain is what makes it small enough to be worth
-      # building at all.
-      - name: by_player_opponent_season
-        type: rollup
-        measures:
-          - count
-          - distinct_players
-          - total_pitching_outs_recorded
-          - total_pitching_hits_allowed
-          - total_pitching_runs_allowed
-          - total_pitching_earned_runs
-          - total_pitching_walks
-          - total_pitching_strikeouts
-          - total_pitching_home_runs_allowed
-          - total_fielding_putouts
-          - total_fielding_assists
-          - total_fielding_errors
-          - total_fielding_chances
-          - total_batting_at_bats
-          - total_batting_runs
-          - total_batting_hits
-          - total_batting_doubles
-          - total_batting_triples
-          - total_batting_home_runs
-          - total_batting_rbi
-          - total_batting_walks
-          - total_batting_strikeouts
-          - total_batting_stolen_bases
-          - total_batting_left_on_base
-        dimensions:
-          - player_name
-          - team_name
-          - opponent_team_name
-          - opponent_teams.division_name
-          - opponent_teams.league_name
-          - position_name
-          - game_type_desc
-          - season
-          - is_home
-          - start_hour
-          # start_hour added (2026-09-04) -- same reasoning as is_home
-          # above: "games starting at 7pm" / "day games vs night games"
-          # -type filters and group-bys need start_hour present as a
-          # rollup dimension itself, or Cube can't match those queries to
-          # this rollup and falls back to a live scan of the raw table --
-          # the exact failure this rollup exists to prevent.
-          # division_name/league_name added now that the opponent_teams
-          # join exists (see joins above) -- without these two also being
-          # rollup dimensions, a "which player hit the most doubles
-          # against AL East opponents" query (filtering opponent_teams.
-          # division_name IN [...]) couldn't be served from this rollup
-          # at all and would fall back to a live warehouse query -- the
-          # exact problem this rollup exists to prevent. season listed
-          # explicitly (not just implied by the game_date time_dimension
-          # below) because every worked example in
-          # PLAYER_STATS_JSON_PROMPT_HEADER filters season as a plain
-          # equals filter, not a timeDimensions dateRange -- Cube can only
-          # match this rollup to those queries if season is itself a
-          # rollup dimension.
-        time_dimension: game_date
-        granularity: month
-        # Monthly granularity keeps this queryable for "in April 2025"
-        # -type filters (still rolls up to a season total across months)
-        # without needing day-level grain, which would make the rollup
-        # roughly as large as the raw table and defeat the point.
-        # FIX (2026-09-04): Cube's YAML schema requires "indexes" as an
-        # ARRAY of {name, columns} objects -- the mapping-keyed-by-name
-        # shape below is only valid in the older JavaScript DSL
-        # (`indexes: { fooIdx: { columns: [...] } }`), not YAML. Cube's
-        # own compiler error was blunt about it ("preAggregation.indexs
-        # must be defined as array") but easy to misread as a typo in the
-        # key name itself rather than the value's shape.
-        indexes:
-          - name: player_opponent_idx
-            columns:
-              - player_name
-              - opponent_team_name
-              - season
-          - name: team_opponent_idx
-            columns:
-              - team_name
-              - opponent_team_name
-              - season
-          - name: player_division_idx
-            columns:
-              - player_name
-              - opponent_teams.division_name
-              - season
-          - name: player_home_idx
-            columns:
-              - player_name
-              - is_home
-              - season
-          - name: player_start_hour_idx
-            columns:
-              - player_name
-              - start_hour
-              - season
-        refresh_key:
-          every: "1 hour"
-        build_range_start:
-          sql: "SELECT DATE '2015-01-01'"
-        build_range_end:
-          sql: "SELECT CURRENT_DATE"
+    # DISABLED (2026-12-01): the by_player_opponent_season rollup below is
+    # the cause of every dim_player_stats failure in the last test run:
+    #   - its build fails in Cube Store on Windows ("Error during create
+    #     table: CREATE TABLE dev_pre_aggregations.dim_player_stats_by_...")
+    #   - while Cube keeps retrying the build, every query that matches the
+    #     rollup waits on it and times out ("Continue wait"), and the build
+    #     ties up Cube's queue so queries on other cubes time out too.
+    # Queries that didn't match the rollup (e.g. day games, September RBI)
+    # ran straight against SQL Server in about a second, so the table is
+    # fast enough without it. To bring it back, uncomment the block and
+    # add  external: false  so it is stored in SQL Server, not Cube Store.
+    pre_aggregations: []
+    #  # CONFIRMED ROOT CAUSE (2026-09-04): this cube had NO pre-aggregations,
+    #  # so every query -- including a narrow "one player vs one opponent in
+    #  # one season" filter -- ran live against the underlying warehouse over
+    #  # the full one-row-per-player-per-game fact table. Under a 50-question
+    #  # back-to-back batch (results_20260904_120431.json), that surfaced as
+    #  # "operation timed out for an unknown reason" and eventually
+    #  # "insufficient system memory in resource pool 'default'" -- both are
+    #  # the warehouse's own resource-governor rejections, not Cube or the
+    #  # LLM, and the run ended with the app process itself unreachable.
+    #  # is_home/opponent_team_name filters are exactly the "concrete query
+    #  # pattern" the old comment here was waiting on -- see hitters.json /
+    #  # PLAYER_STATS_TEST_QUESTIONS, which are almost entirely
+    #  # player-vs-opponent-in-a-season lookups.
+    #  #
+    #  # Rollup grain: one row per (player, team, opponent, season, game
+    #  # type) -- matches every total_* measure's natural grouping and
+    #  # covers player-vs-opponent, team-vs-opponent (no player_name in a
+    #  # query still rolls up correctly through this same table), and
+    #  # plain season-totals queries (opponent_team_name simply isn't
+    #  # filtered/grouped in the query, which Cube can still answer from a
+    #  # pre-agg that has it as an extra dimension). Does NOT cover
+    #  # game_date-level questions (per-game listings, date-range filters)
+    #  # -- those still need the raw table; keeping this rollup at
+    #  # game-omitted grain is what makes it small enough to be worth
+    #  # building at all.
+    #  - name: by_player_opponent_season
+    #    type: rollup
+    #    measures:
+    #      - count
+    #      - distinct_players
+    #      - total_pitching_outs_recorded
+    #      - total_pitching_hits_allowed
+    #      - total_pitching_runs_allowed
+    #      - total_pitching_earned_runs
+    #      - total_pitching_walks
+    #      - total_pitching_strikeouts
+    #      - total_pitching_home_runs_allowed
+    #      - total_fielding_putouts
+    #      - total_fielding_assists
+    #      - total_fielding_errors
+    #      - total_fielding_chances
+    #      - total_batting_at_bats
+    #      - total_batting_runs
+    #      - total_batting_hits
+    #      - total_batting_doubles
+    #      - total_batting_triples
+    #      - total_batting_home_runs
+    #      - total_batting_rbi
+    #      - total_batting_walks
+    #      - total_batting_strikeouts
+    #      - total_batting_stolen_bases
+    #      - total_batting_left_on_base
+    #    dimensions:
+    #      - player_name
+    #      - team_name
+    #      - opponent_team_name
+    #      - opponent_teams.division_name
+    #      - opponent_teams.league_name
+    #      - position_name
+    #      - game_type_desc
+    #      - season
+    #      - is_home
+    #      - start_hour
+    #      # start_hour added (2026-09-04) -- same reasoning as is_home
+    #      # above: "games starting at 7pm" / "day games vs night games"
+    #      # -type filters and group-bys need start_hour present as a
+    #      # rollup dimension itself, or Cube can't match those queries to
+    #      # this rollup and falls back to a live scan of the raw table --
+    #      # the exact failure this rollup exists to prevent.
+    #      # division_name/league_name added now that the opponent_teams
+    #      # join exists (see joins above) -- without these two also being
+    #      # rollup dimensions, a "which player hit the most doubles
+    #      # against AL East opponents" query (filtering opponent_teams.
+    #      # division_name IN [...]) couldn't be served from this rollup
+    #      # at all and would fall back to a live warehouse query -- the
+    #      # exact problem this rollup exists to prevent. season listed
+    #      # explicitly (not just implied by the game_date time_dimension
+    #      # below) because every worked example in
+    #      # PLAYER_STATS_JSON_PROMPT_HEADER filters season as a plain
+    #      # equals filter, not a timeDimensions dateRange -- Cube can only
+    #      # match this rollup to those queries if season is itself a
+    #      # rollup dimension.
+    #    time_dimension: game_date
+    #    granularity: month
+    #    # Monthly granularity keeps this queryable for "in April 2025"
+    #    # -type filters (still rolls up to a season total across months)
+    #    # without needing day-level grain, which would make the rollup
+    #    # roughly as large as the raw table and defeat the point.
+    #    # FIX (2026-09-04): Cube's YAML schema requires "indexes" as an
+    #    # ARRAY of {name, columns} objects -- the mapping-keyed-by-name
+    #    # shape below is only valid in the older JavaScript DSL
+    #    # (`indexes: { fooIdx: { columns: [...] } }`), not YAML. Cube's
+    #    # own compiler error was blunt about it ("preAggregation.indexs
+    #    # must be defined as array") but easy to misread as a typo in the
+    #    # key name itself rather than the value's shape.
+    #    indexes:
+    #      - name: player_opponent_idx
+    #        columns:
+    #          - player_name
+    #          - opponent_team_name
+    #          - season
+    #      - name: team_opponent_idx
+    #        columns:
+    #          - team_name
+    #          - opponent_team_name
+    #          - season
+    #      - name: player_division_idx
+    #        columns:
+    #          - player_name
+    #          - opponent_teams.division_name
+    #          - season
+    #      - name: player_home_idx
+    #        columns:
+    #          - player_name
+    #          - is_home
+    #          - season
+    #      - name: player_start_hour_idx
+    #        columns:
+    #          - player_name
+    #          - start_hour
+    #          - season
+    #    # FIX (timeouts in cube_test_report): without partition_granularity
+    #    # the whole 2015-now rollup was one build that never finished inside
+    #    # Cube's 10-minute limit, so every query waited on it and timed out.
+    #    # Yearly partitions build one season at a time; incremental refresh
+    #    # rebuilds only the current partition. build_range SQL was Postgres
+    #    # syntax (DATE '...', CURRENT_DATE) -- SQL Server needs CAST/GETDATE.
+    #    partition_granularity: year
+    #    refresh_key:
+    #      every: "1 hour"
+    #      incremental: true
+    #      update_window: "7 day"
+    #    build_range_start:
+    #      sql: "SELECT CAST('2015-01-01' AS date)"
+    #    build_range_end:
+    #      sql: "SELECT CAST(GETDATE() AS date)"

@@ -13,6 +13,11 @@
     Batter columns are deliberately not included: grouping by batter split
     every pitch type into one row per batter faced, which broke this grain
     (and the unique_combination_of_columns test) and made the stats per batter.
+
+    p_throws is taken with max() rather than grouped on, so a switch-pitcher
+    can't split one pitch type into two rows. Arm-side break is signed per
+    pitch, using that pitch's own p_throws, so switch-pitchers are still
+    handled correctly.
 */
 
 {% if is_incremental() %}
@@ -55,6 +60,8 @@ select
     -- max() rather than grouping by name, so a name spelled differently
     -- across loads can't split one pitcher into two rows
     max(p.pitcher_name)                                         as pitcher_name,
+    -- 'R' / 'L'
+    max(p.pitcher_hand)                                             as pitcher_hand,
     p.pitch_type_code,
     pt.pitch_type_description,
     pt.pitch_category,
@@ -67,6 +74,14 @@ select
     min(p.release_speed)                                        as min_velo,
     -- movement
     avg(p.pfx_x)                                                as avg_h_break,
+    -- Horizontal break in inches, handedness-normalized:
+    -- positive = arm side (toward the pitcher's throwing-arm side),
+    -- negative = glove side. pfx_x is catcher's view, where a RHP's arm side
+    -- is negative, so flip the sign for right-handers. NULL if p_throws is
+    -- missing, rather than guessing a sign.
+    round(avg(p.pfx_x * 12
+        * case p.p_throws when 'R' then -1.0 when 'L' then 1.0 end), 1)
+                                                                as avg_arm_side_break_in,
     avg(p.pfx_z)                                                as avg_v_break,
     avg(p.break_vertical_induced)                               as avg_ivb,
     -- spin

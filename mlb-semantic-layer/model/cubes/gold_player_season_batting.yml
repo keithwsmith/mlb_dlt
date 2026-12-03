@@ -1,0 +1,323 @@
+cubes:
+  - name: gold_player_season_batting
+    sql_table: gold.gold_player_season_batting
+    data_source: default
+    title: Player Season Batting
+    description: 'One row per player per regular season: the full batting line (box score from int_player_game_stats; HBP, SF, plate discipline and contact quality from mart_batter_game). All rates recomputed from season counts. ops_plus compares with gold_league_season and is not park-adjusted.'
+
+    joins:
+      - name: dim_season
+        sql: '{CUBE}.season = {dim_season.season}'
+        relationship: many_to_one
+
+    dimensions:
+      - name: is_qualified
+        sql: is_qualified
+        type: number
+        public: false
+
+      - name: season
+        sql: season
+        type: number
+        primary_key: true
+        title: Season
+        description: Season year.
+
+      - name: player_id
+        sql: player_id
+        type: number
+        primary_key: true
+        public: false
+        description: MLB player id.
+
+      - name: player_name
+        sql: player_name
+        type: string
+        title: Player Name
+        description: Player name.
+
+      - name: last_team_id
+        sql: last_team_id
+        type: number
+        public: false
+        description: Team the player finished the season with.
+
+      - name: last_team_name
+        sql: last_team_name
+        type: string
+        title: Last Team Name
+        description: Name of last_team_id.
+
+      - name: teams_played_for
+        sql: teams_played_for
+        type: number
+        title: Teams Played For
+        description: Number of teams the player batted for this season (> 1 = traded). Distinct count at this row's grain; not additive across rows.
+
+      - name: singles
+        sql: singles
+        type: number
+        title: Singles
+        description: Hits - 2B - 3B - HR.
+
+      - name: batting_avg
+        sql: batting_avg
+        type: number
+        title: Batting Avg
+        description: H / AB. Row-level value; do not sum or average across rows.
+
+      - name: on_base_pct
+        sql: on_base_pct
+        type: number
+        title: On Base %
+        description: (H + BB + HBP) / (AB + BB + HBP + SF). Row-level value; do not sum or average across rows.
+
+      - name: slugging_pct
+        sql: slugging_pct
+        type: number
+        title: Slugging %
+        description: TB / AB. Row-level value; do not sum or average across rows.
+
+      - name: ops
+        sql: ops
+        type: number
+        title: OPS
+        description: OBP + SLG.
+
+      - name: isolated_power
+        sql: isolated_power
+        type: number
+        title: Isolated Power
+        description: SLG - AVG.
+
+      - name: ops_plus
+        sql: ops_plus
+        type: number
+        title: OPS Plus
+        description: 100 x (OBP / league OBP + SLG / league SLG - 1). Not park-adjusted; 100 = league average. Row-level value; do not sum or average across rows.
+
+      - name: swing_pct
+        sql: swing_pct
+        type: number
+        title: Swing %
+        description: Swings / pitches seen. Row-level value; do not sum or average across rows.
+
+      - name: whiff_pct
+        sql: whiff_pct
+        type: number
+        title: Whiff %
+        description: Whiffs / swings. Row-level value; do not sum or average across rows.
+
+      - name: chase_pct
+        sql: chase_pct
+        type: number
+        title: Chase %
+        description: Swings at pitches outside the zone / pitches outside the zone. Row-level value; do not sum or average across rows.
+
+      - name: zone_swing_pct
+        sql: zone_swing_pct
+        type: number
+        title: Zone Swing %
+        description: Swings at pitches in the zone / pitches in the zone. Row-level value; do not sum or average across rows.
+
+      - name: avg_exit_velo
+        sql: avg_exit_velo
+        type: number
+        title: Avg Exit Velo
+        description: Average exit velocity (mph), weighted by batted balls per game. Row-level value; do not sum or average across rows.
+
+      - name: avg_launch_angle
+        sql: avg_launch_angle
+        type: number
+        title: Avg Launch Angle
+        description: Average launch angle (degrees), weighted by batted balls per game. Row-level value; do not sum or average across rows.
+
+      - name: hard_hit_pct
+        sql: hard_hit_pct
+        type: number
+        title: Hard Hit %
+        description: Hard-hit balls / batted ball events. Row-level value; do not sum or average across rows.
+
+      - name: barrel_pct
+        sql: barrel_pct
+        type: number
+        title: Barrel %
+        description: Barrels / batted ball events. Row-level value; do not sum or average across rows.
+
+      - name: gb_pct
+        sql: gb_pct
+        type: number
+        title: GB %
+        description: Ground balls / batted ball events. Row-level value; do not sum or average across rows.
+
+      - name: ld_pct
+        sql: ld_pct
+        type: number
+        title: LD %
+        description: Line drives / batted ball events. Row-level value; do not sum or average across rows.
+
+      - name: fb_pct
+        sql: fb_pct
+        type: number
+        title: FB %
+        description: Fly balls / batted ball events. Row-level value; do not sum or average across rows.
+
+    measures:
+      - name: count
+        type: count
+        title: Row Count
+
+      - name: games
+        sql: games
+        type: sum
+        title: Games
+        description: Games with an at-bat, walk or run scored.
+
+      - name: plate_appearances
+        sql: plate_appearances
+        type: sum
+        title: Plate Appearances
+        description: AB + BB + HBP + SF.
+
+      - name: at_bats
+        sql: at_bats
+        type: sum
+        title: At Bats
+        description: At-bats.
+
+      - name: runs
+        sql: runs
+        type: sum
+        title: Runs
+        description: Runs scored.
+
+      - name: hits
+        sql: hits
+        type: sum
+        title: Hits
+        description: Hits.
+
+      - name: doubles
+        sql: doubles
+        type: sum
+        title: Doubles
+        description: Doubles.
+
+      - name: triples
+        sql: triples
+        type: sum
+        title: Triples
+        description: Triples.
+
+      - name: home_runs
+        sql: home_runs
+        type: sum
+        title: Home Runs
+        description: Home runs.
+
+      - name: rbi
+        sql: rbi
+        type: sum
+        title: RBI
+        description: Runs batted in.
+
+      - name: walks
+        sql: walks
+        type: sum
+        title: Walks
+        description: Walks.
+
+      - name: strikeouts
+        sql: strikeouts
+        type: sum
+        title: Strikeouts
+        description: Strikeouts.
+
+      - name: hit_by_pitch
+        sql: hit_by_pitch
+        type: sum
+        title: Hit By Pitch
+        description: Hit by pitch (pitch data; 0 in games without plate-appearance results).
+
+      - name: sac_flies
+        sql: sac_flies
+        type: sum
+        title: Sac Flies
+        description: Sacrifice flies (pitch data; 0 in games without plate-appearance results).
+
+      - name: stolen_bases
+        sql: stolen_bases
+        type: sum
+        title: Stolen Bases
+        description: Stolen bases.
+
+      - name: total_bases
+        sql: total_bases
+        type: sum
+        title: Total Bases
+        description: H + 2B + 2x3B + 3xHR.
+
+      - name: left_on_base
+        sql: left_on_base
+        type: sum
+        title: Left On Base
+        description: Runners left on base.
+
+      - name: tracked_games
+        sql: tracked_games
+        type: sum
+        title: Tracked Games
+        description: Games with pitch-tracking data (coverage for the columns below).
+
+      - name: pitches_seen
+        sql: pitches_seen
+        type: sum
+        title: Pitches Seen
+        description: Pitches seen.
+
+      - name: batted_ball_events
+        sql: batted_ball_events
+        type: sum
+        title: Batted Ball Events
+        description: Balls in play with tracking data.
+
+      - name: team_games
+        sql: team_games
+        type: sum
+        title: Team Games
+        description: Games played by last_team_id this season.
+
+      - name: qualified_players
+        sql: is_qualified
+        type: sum
+        title: Qualified Players
+        description: 1 if PA >= 3.1 x team_games (batting-title qualified).
+
+      - name: babip
+        sql: 1.0 * ({hits} - {home_runs}) / NULLIF(((({at_bats} - {strikeouts}) - {home_runs}) + {sac_flies}), 0)
+        type: number
+        title: Babip
+        description: (H - HR) / (AB - SO - HR + SF). Re-computed from the summed components, so it stays correct at any grouping.
+
+      - name: strikeout_pct
+        sql: 1.0 * {strikeouts} / NULLIF({plate_appearances}, 0)
+        type: number
+        title: Strikeout %
+        format: percent
+        description: SO / PA. Re-computed from the summed components, so it stays correct at any grouping.
+
+      - name: walk_pct
+        sql: 1.0 * {walks} / NULLIF({plate_appearances}, 0)
+        type: number
+        title: Walk %
+        format: percent
+        description: BB / PA. Re-computed from the summed components, so it stays correct at any grouping.
+
+      - name: max_exit_velo
+        sql: max_exit_velo
+        type: max
+        title: Max Exit Velo
+        description: Hardest-hit ball of the season (mph). Highest row-level value.
+
+    pre_aggregations:
+      # None yet -- add once a query pattern is known.

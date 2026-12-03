@@ -124,6 +124,59 @@ cubes:
         type: time
         public: false
 
+      # Added for the new model columns (Nov 2026 models).
+      - name: league_id
+        sql: league_id
+        type: number
+        public: false
+
+      - name: division_id
+        sql: division_id
+        type: number
+        public: false
+
+      - name: sport_id
+        sql: sport_id
+        type: number
+        public: false
+        description: Sport ID.
+
+      - name: level
+        sql: level
+        type: string
+        title: Level
+        description: 'Level from sport_id: ''MLB'' (1), ''AAA'' (11), ''AA'' (12), ''High-A'' (13), ''Single-A'' (14), ''Rookie'' (16). Same values as dim_player.level. Filter on level = ''MLB'' for MLB-only lists.'
+
+      - name: parent_org_id
+        sql: parent_org_id
+        type: number
+        public: false
+        description: MLB organization the team belongs to. For MLB teams, the team itself.
+
+      - name: parent_org_name
+        sql: parent_org_name
+        type: string
+        title: Parent Org Name
+        description: Name of parent_org_id.
+
+      - name: spring_venue_id
+        sql: spring_venue_id
+        type: number
+        public: false
+        description: Spring training venue ID.
+
+      - name: spring_league_id
+        sql: spring_league_id
+        type: number
+        public: false
+        description: Spring league ID.
+
+      - name: first_year_of_play
+        sql: first_year_of_play
+        type: number
+        title: First Year of Play
+        description: First year the team played.
+
     measures:
       - name: count
         type: count

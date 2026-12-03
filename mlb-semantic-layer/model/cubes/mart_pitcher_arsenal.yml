@@ -1,32 +1,241 @@
+# Rebuilt from the model (was a generated stub with 2 dimensions).
 cubes:
   - name: mart_pitcher_arsenal
     sql_table: silver.mart_pitcher_arsenal
     data_source: default
+    title: Pitcher Arsenal
+    description: Pitcher arsenal breakdown by pitch type per season – usage, velocity, movement, spin, and results.
 
-    joins: []
+    joins:
+      - name: dim_season
+        sql: '{CUBE}.season = {dim_season.season}'
+        relationship: many_to_one
 
     dimensions:
-      - name: load_id
-        sql: load_id
-        type: string
+      - name: season
+        sql: season
+        type: number
+        primary_key: true
+        title: Season
+        description: Season year.
 
-      - name: pitch_category
-        sql: pitch_category
+      - name: pitcher_id
+        sql: pitcher_id
+        type: number
+        primary_key: true
+        public: false
+        description: MLB player ID of the pitcher.
+
+      - name: pitcher_name
+        sql: pitcher_name
         type: string
+        title: Pitcher Name
+
+      - name: pitcher_hand
+        sql: pitcher_hand
+        type: string
+        title: Pitcher Hand
 
       - name: pitch_type_code
         sql: pitch_type_code
         type: string
+        primary_key: true
+        title: Pitch Type Code
+        description: Two-character pitch type code.
 
       - name: pitch_type_description
         sql: pitch_type_description
         type: string
+        title: Pitch Type Description
+        description: Full pitch type description from dim_pitch_type.
+
+      - name: pitch_category
+        sql: pitch_category
+        type: string
+        title: Pitch Category
+        description: Pitch grouping (Fastball, Breaking, Offspeed, Other).
+
+      - name: load_id
+        sql: load_id
+        type: string
+        public: false
+        description: Most recent dlt load identifier.
+
+      - name: usage_pct
+        sql: usage_pct
+        type: number
+        title: Usage %
+        description: Usage rate of this pitch type within the pitcher's season arsenal. Row-level value; do not sum or average across rows.
 
     measures:
       - name: count
         type: count
+        title: Row Count
+
+      - name: total_thrown
+        sql: total_thrown
+        type: sum
+        title: Total Thrown
+        description: Total pitches of this type thrown.
+
+      - name: swings
+        sql: swings
+        type: sum
+        title: Swings
+        description: Total swings against this pitch type.
+
+      - name: whiffs
+        sql: whiffs
+        type: sum
+        title: Whiffs
+        description: Swings and misses.
+
+      - name: called_strikes
+        sql: called_strikes
+        type: sum
+        title: Called Strikes
+        description: Called strikes.
+
+      - name: chases
+        sql: chases
+        type: sum
+        title: Chases
+        description: Swings at pitches outside the zone.
+
+      - name: in_play
+        sql: in_play
+        type: sum
+        title: in Play
+        description: Balls put in play.
+
+      - name: fouls
+        sql: fouls
+        type: sum
+        title: Fouls
+        description: Foul balls.
+
+      - name: strikes
+        sql: strikes
+        type: sum
+        title: Strikes
+        description: Total strikes.
+
+      - name: in_zone
+        sql: in_zone
+        type: sum
+        title: in Zone
+        description: Pitches inside the strike zone.
+
+      - name: out_of_zone_pitches
+        sql: out_of_zone_pitches
+        type: sum
+        title: Out of Zone Pitches
+
+      - name: edge_pitches
+        sql: edge_pitches
+        type: sum
+        title: Edge Pitches
+        description: Pitches on the edge of the zone.
+
+      - name: avg_velo
+        sql: avg_velo
+        type: avg
+        title: Avg Velo
+        description: Average release speed (mph). Unweighted average of the row-level values.
+
+      - name: max_velo
+        sql: max_velo
+        type: max
+        title: Max Velo
+        description: Maximum release speed (mph). Highest row-level value.
+
+      - name: min_velo
+        sql: min_velo
+        type: min
+        title: Min Velo
+        description: Minimum release speed (mph). Lowest row-level value.
+
+      - name: avg_h_break
+        sql: avg_h_break
+        type: avg
+        title: Avg H Break
+        description: Average horizontal movement (pfx_x, inches). Unweighted average of the row-level values.
+
+      - name: avg_arm_side_break_in
+        sql: avg_arm_side_break_in
+        type: avg
+        title: Avg Arm Side Break in
+        description: Unweighted average of the row-level values.
+
+      - name: avg_v_break
+        sql: avg_v_break
+        type: avg
+        title: Avg V Break
+        description: Average vertical movement (pfx_z, inches). Unweighted average of the row-level values.
+
+      - name: avg_ivb
+        sql: avg_ivb
+        type: avg
+        title: Avg IVB
+        description: Average induced vertical break (inches). Unweighted average of the row-level values.
+
+      - name: avg_spin_rate
+        sql: avg_spin_rate
+        type: avg
+        title: Avg Spin Rate
+        description: Average spin rate (rpm). Unweighted average of the row-level values.
+
+      - name: avg_spin_direction
+        sql: avg_spin_direction
+        type: avg
+        title: Avg Spin Direction
+        description: Average spin direction (degrees). Unweighted average of the row-level values.
+
+      - name: avg_release_x
+        sql: avg_release_x
+        type: avg
+        title: Avg Release X
+        description: Average horizontal release position (feet from center). Unweighted average of the row-level values.
+
+      - name: avg_release_z
+        sql: avg_release_z
+        type: avg
+        title: Avg Release Z
+        description: Average vertical release position (feet from ground). Unweighted average of the row-level values.
+
+      - name: avg_extension
+        sql: avg_extension
+        type: avg
+        title: Avg Extension
+        description: Average pitcher extension toward home plate (feet). Unweighted average of the row-level values.
+
+      - name: whiff_pct
+        sql: 1.0 * {whiffs} / NULLIF({swings}, 0)
+        type: number
+        title: Whiff %
+        format: percent
+        description: Whiff rate (whiffs / swings). Re-computed from the summed components, so it stays correct at any grouping.
+
+      - name: chase_pct
+        sql: 1.0 * {chases} / NULLIF({out_of_zone_pitches}, 0)
+        type: number
+        title: Chase %
+        format: percent
+        description: Chase rate (chases / pitches outside zone). Re-computed from the summed components, so it stays correct at any grouping.
+
+      - name: zone_pct
+        sql: 1.0 * {in_zone} / NULLIF({total_thrown}, 0)
+        type: number
+        title: Zone %
+        format: percent
+        description: Zone rate (in_zone / total_thrown). Re-computed from the summed components, so it stays correct at any grouping.
+
+      - name: strike_pct
+        sql: 1.0 * {strikes} / NULLIF({total_thrown}, 0)
+        type: number
+        title: Strike %
+        format: percent
+        description: Strike rate (strikes / total_thrown). Re-computed from the summed components, so it stays correct at any grouping.
 
     pre_aggregations:
-      # Pre-aggregation definitions go here.
-      # Learn more in the documentation: https://cube.dev/docs/caching/pre-aggregations/getting-started
-
+      # None yet -- add once a query pattern is known.

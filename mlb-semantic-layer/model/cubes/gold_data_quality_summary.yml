@@ -1,0 +1,126 @@
+cubes:
+  - name: gold_data_quality_summary
+    sql_table: gold.gold_data_quality_summary
+    data_source: default
+    title: Data Quality Summary
+    description: 'One row per model: latest pipeline run (dbo.pipeline), the latest result of every test (dbo.dbt_test_log), and a red / amber / green health flag. A view, so it always reflects the latest run.'
+
+    joins: []
+
+    dimensions:
+      - name: model_name
+        sql: model_name
+        type: string
+        primary_key: true
+        title: Model Name
+        description: Model name without the package prefix.
+
+      - name: model_layer
+        sql: model_layer
+        type: string
+        title: Model Layer
+        description: Layer from dbo.pipeline (Stage, Dimension, ...).
+
+      - name: last_run_status
+        sql: last_run_status
+        type: string
+        title: Last Run Status
+        description: Status of the latest pipeline run.
+
+      - name: last_run_at
+        sql: last_run_at
+        type: time
+        title: Last Run At
+        description: Start time of the latest pipeline run.
+
+      - name: start_record_count
+        sql: start_record_count
+        type: number
+        title: Start Record Count
+        description: Rows before the latest run.
+
+      - name: end_record_count
+        sql: end_record_count
+        type: number
+        title: End Record Count
+        description: Rows after the latest run.
+
+      - name: records_added
+        sql: records_added
+        type: string
+        title: Records Added
+        description: Rows added by the latest run.
+
+      - name: elapsed_seconds
+        sql: elapsed_seconds
+        type: string
+        title: Elapsed Seconds
+        description: Duration of the latest run.
+
+      - name: error_message
+        sql: error_message
+        type: number
+        title: Error Message
+        description: Error text from the latest run, if any.
+
+      - name: last_tested_at
+        sql: last_tested_at
+        type: time
+        title: Last Tested At
+        description: Latest test run for this model.
+
+      - name: health
+        sql: health
+        type: string
+        title: Health
+        description: red / amber / green (see the model's header comment).
+
+    measures:
+      - name: count
+        type: count
+        title: Row Count
+
+      - name: runs_last_7_days
+        sql: runs_last_7_days
+        type: sum
+        title: Runs Last 7 Days
+        description: Pipeline runs in the last 7 days.
+
+      - name: failed_runs_last_7_days
+        sql: failed_runs_last_7_days
+        type: sum
+        title: Failed Runs Last 7 Days
+        description: Failed pipeline runs in the last 7 days.
+
+      - name: tests_total
+        sql: tests_total
+        type: sum
+        title: Tests Total
+        description: Distinct tests with a result.
+
+      - name: tests_passed
+        sql: tests_passed
+        type: sum
+        title: Tests Passed
+        description: Tests whose latest result is pass.
+
+      - name: tests_failed
+        sql: tests_failed
+        type: sum
+        title: Tests Failed
+        description: Tests whose latest result is fail or error.
+
+      - name: tests_warned
+        sql: tests_warned
+        type: sum
+        title: Tests Warned
+        description: Tests whose latest result is warn.
+
+      - name: failing_rows
+        sql: failing_rows
+        type: sum
+        title: Failing Rows
+        description: Failing rows across failed and warned tests.
+
+    pre_aggregations:
+      # None yet -- add once a query pattern is known.

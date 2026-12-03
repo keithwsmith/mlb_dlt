@@ -193,6 +193,27 @@ cubes:
         # Retyped from string -> number, matching this project's 0/1 flag
         # convention -- verify actual stored values.
 
+      # Added for the new model columns (Nov 2026 models).
+      - name: is_hit
+        sql: is_hit
+        type: number
+        public: false
+
+      - name: result_event_type
+        sql: result_event_type
+        type: string
+        title: Result Event Type
+
+      - name: result_event
+        sql: result_event
+        type: string
+        title: Result Event
+
+      - name: result_description
+        sql: result_description
+        type: string
+        title: Result Description
+
     measures:
       - name: count
         type: count
@@ -261,6 +282,23 @@ cubes:
         sql: release_speed
         type: avg
         title: "Average Pitch Speed (Hit)"
+
+      # Added for the new model columns (Nov 2026 models).
+      - name: total_result_rbi
+        sql: result_rbi
+        type: sum
+        title: Result RBI
+
+      - name: total_hits
+        sql: is_hit
+        type: sum
+        title: Hits
+
+      - name: total_bases
+        sql: total_bases
+        type: sum
+        title: Total Bases
+
 
     pre_aggregations:
       # Real fact-shaped table -- good rollup candidate (e.g. by season/

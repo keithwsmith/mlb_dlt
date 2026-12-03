@@ -1,0 +1,153 @@
+cubes:
+  - name: gold_league_season
+    sql_table: gold.gold_league_season
+    data_source: default
+    title: League Season
+    description: 'One row per regular season: MLB-wide averages and the FIP constant. Uses the same sources and rules as the player models, so it equals the sum of the player lines (see tests/gold/).'
+
+    joins:
+      - name: dim_season
+        sql: '{CUBE}.season = {dim_season.season}'
+        relationship: many_to_one
+
+    dimensions:
+      - name: season
+        sql: season
+        type: number
+        primary_key: true
+        title: Season
+        description: Season year.
+
+      - name: batting_avg
+        sql: batting_avg
+        type: number
+        title: Batting Avg
+        description: League batting average. Row-level value; do not sum or average across rows.
+
+      - name: on_base_pct
+        sql: on_base_pct
+        type: number
+        title: On Base %
+        description: League OBP. Row-level value; do not sum or average across rows.
+
+      - name: slugging_pct
+        sql: slugging_pct
+        type: number
+        title: Slugging %
+        description: League SLG. Row-level value; do not sum or average across rows.
+
+      - name: ops
+        sql: ops
+        type: number
+        title: OPS
+        description: League OPS.
+
+      - name: strikeout_pct
+        sql: strikeout_pct
+        type: number
+        title: Strikeout %
+        description: Strikeouts / plate appearances. Row-level value; do not sum or average across rows.
+
+      - name: walk_pct
+        sql: walk_pct
+        type: number
+        title: Walk %
+        description: Walks / plate appearances. Row-level value; do not sum or average across rows.
+
+      - name: era
+        sql: era
+        type: number
+        title: ERA
+        description: League ERA. Row-level value; do not sum or average across rows.
+
+      - name: whip
+        sql: whip
+        type: number
+        title: WHIP
+        description: League WHIP. Row-level value; do not sum or average across rows.
+
+      - name: fip_constant
+        sql: fip_constant
+        type: number
+        title: FIP Constant
+        description: league ERA - (13 x HR + 3 x (BB + HBP) - 2 x SO) / IP; added to every pitcher's FIP.
+
+    measures:
+      - name: count
+        type: count
+        title: Row Count
+
+      - name: games
+        sql: games
+        type: sum
+        title: Games
+        description: Distinct games played.
+
+      - name: team_games
+        sql: team_games
+        type: sum
+        title: Team Games
+        description: Team-games (2 per game).
+
+      - name: runs
+        sql: runs
+        type: sum
+        title: Runs
+        description: Total runs scored.
+
+      - name: at_bats
+        sql: at_bats
+        type: sum
+        title: At Bats
+        description: League at-bats.
+
+      - name: hits
+        sql: hits
+        type: sum
+        title: Hits
+        description: League hits.
+
+      - name: home_runs
+        sql: home_runs
+        type: sum
+        title: Home Runs
+        description: League home runs.
+
+      - name: walks
+        sql: walks
+        type: sum
+        title: Walks
+        description: League walks.
+
+      - name: strikeouts
+        sql: strikeouts
+        type: sum
+        title: Strikeouts
+        description: League strikeouts.
+
+      - name: outs_recorded
+        sql: outs_recorded
+        type: sum
+        title: Outs Recorded
+        description: League outs recorded by pitchers.
+
+      - name: earned_runs
+        sql: earned_runs
+        type: sum
+        title: Earned Runs
+        description: League earned runs.
+
+      - name: runs_per_team_game
+        sql: 1.0 * {runs} / NULLIF({team_games}, 0)
+        type: number
+        title: Runs per Team Game
+        description: Runs per team per game. Re-computed from the summed components, so it stays correct at any grouping.
+
+      - name: home_runs_per_team_game
+        sql: 1.0 * {home_runs} / NULLIF({team_games}, 0)
+        type: number
+        title: Home Runs per Team Game
+        description: Home runs per team per game. Re-computed from the summed components, so it stays correct at any grouping.
+
+    pre_aggregations:
+      # None yet -- add once a query pattern is known.

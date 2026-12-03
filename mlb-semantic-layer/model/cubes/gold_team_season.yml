@@ -1,0 +1,249 @@
+cubes:
+  - name: gold_team_season
+    sql_table: gold.gold_team_season
+    data_source: default
+    title: Team Season
+    description: 'One row per team per regular season: record, run differential, Pythagorean expected record, division rank and games back, home/away, one-run, interleague and day/night splits, and home attendance. Built from int_team_game_results.'
+
+    joins:
+      - name: dim_season
+        sql: '{CUBE}.season = {dim_season.season}'
+        relationship: many_to_one
+
+      - name: dim_teams
+        sql: '{CUBE}.team_id = {dim_teams.team_id} AND {CUBE}.season = {dim_teams.season}'
+        relationship: many_to_one
+
+    dimensions:
+      - name: season
+        sql: season
+        type: number
+        primary_key: true
+        title: Season
+        description: Season year.
+
+      - name: team_id
+        sql: team_id
+        type: number
+        primary_key: true
+        public: false
+        description: MLB team id.
+
+      - name: team_name
+        sql: team_name
+        type: string
+        title: Team Name
+        description: Team name.
+
+      - name: abbreviation
+        sql: abbreviation
+        type: string
+        title: Abbreviation
+        description: Team abbreviation for that season (from dim_teams).
+
+      - name: league_name
+        sql: league_name
+        type: string
+        title: League Name
+        description: League for that season.
+
+      - name: division_name
+        sql: division_name
+        type: string
+        title: Division Name
+        description: Division for that season.
+
+      - name: division_rank
+        sql: division_rank
+        type: number
+        title: Division Rank
+        description: Rank in the division by win_pct (1 = first; ties share a rank). Row-level value.
+
+      - name: games_back
+        sql: games_back
+        type: number
+        title: Games Back
+        description: Games behind the division leader, ((leader W - W) + (L - leader L)) / 2. Row-level value; do not sum or average across rows.
+
+      - name: run_differential
+        sql: run_differential
+        type: number
+        title: Run Differential
+        description: runs_scored - runs_allowed.
+
+      - name: pythag_win_pct
+        sql: pythag_win_pct
+        type: number
+        title: Pythag Win %
+        description: Expected win % from runs, RS^1.83 / (RS^1.83 + RA^1.83). Row-level value; do not sum or average across rows.
+
+      - name: luck
+        sql: luck
+        type: number
+        title: Luck
+        description: wins - pythag_wins. Large values usually reflect one-run games, not bad data.
+
+      - name: last_game_date
+        sql: last_game_date
+        type: time
+        title: Last Game Date
+        description: Date of the team's latest game in the season (shows how current the row is).
+
+    measures:
+      - name: count
+        type: count
+        title: Row Count
+
+      - name: games
+        sql: games
+        type: sum
+        title: Games
+        description: Regular-season games played (final games only).
+
+      - name: wins
+        sql: wins
+        type: sum
+        title: Wins
+        description: Wins.
+
+      - name: losses
+        sql: losses
+        type: sum
+        title: Losses
+        description: Losses.
+
+      - name: ties
+        sql: ties
+        type: sum
+        title: Ties
+        description: Ties.
+
+      - name: runs_scored
+        sql: runs_scored
+        type: sum
+        title: Runs Scored
+        description: Total runs scored.
+
+      - name: runs_allowed
+        sql: runs_allowed
+        type: sum
+        title: Runs Allowed
+        description: Total runs allowed.
+
+      - name: pythag_wins
+        sql: pythag_wins
+        type: sum
+        title: Pythag Wins
+        description: Expected wins = pythag_win_pct x decisions, rounded.
+
+      - name: home_wins
+        sql: home_wins
+        type: sum
+        title: Home Wins
+        description: Home wins.
+
+      - name: home_losses
+        sql: home_losses
+        type: sum
+        title: Home Losses
+        description: Home losses.
+
+      - name: away_wins
+        sql: away_wins
+        type: sum
+        title: Away Wins
+        description: Road wins.
+
+      - name: away_losses
+        sql: away_losses
+        type: sum
+        title: Away Losses
+        description: Road losses.
+
+      - name: one_run_wins
+        sql: one_run_wins
+        type: sum
+        title: One Run Wins
+        description: Wins by exactly one run.
+
+      - name: one_run_losses
+        sql: one_run_losses
+        type: sum
+        title: One Run Losses
+        description: Losses by exactly one run.
+
+      - name: interleague_wins
+        sql: interleague_wins
+        type: sum
+        title: Interleague Wins
+        description: Wins against the other league.
+
+      - name: interleague_losses
+        sql: interleague_losses
+        type: sum
+        title: Interleague Losses
+        description: Losses against the other league.
+
+      - name: day_wins
+        sql: day_wins
+        type: sum
+        title: Day Wins
+        description: Day-game wins.
+
+      - name: day_losses
+        sql: day_losses
+        type: sum
+        title: Day Losses
+        description: Day-game losses.
+
+      - name: night_wins
+        sql: night_wins
+        type: sum
+        title: Night Wins
+        description: Night-game wins.
+
+      - name: night_losses
+        sql: night_losses
+        type: sum
+        title: Night Losses
+        description: Night-game losses.
+
+      - name: shutouts_thrown
+        sql: shutouts_thrown
+        type: sum
+        title: Shutouts Thrown
+        description: Games in which the opponent scored 0.
+
+      - name: home_attendance
+        sql: home_attendance
+        type: sum
+        title: Home Attendance
+        description: Total home attendance (games with attendance > 0).
+
+      - name: win_pct
+        sql: 1.0 * {wins} / NULLIF(({wins} + {losses}), 0)
+        type: number
+        title: Win %
+        format: percent
+        description: wins / (wins + losses), 3 decimals. Re-computed from the summed components, so it stays correct at any grouping.
+
+      - name: runs_per_game
+        sql: 1.0 * {runs_scored} / NULLIF({games}, 0)
+        type: number
+        title: Runs per Game
+        description: Runs scored per game. Re-computed from the summed components, so it stays correct at any grouping.
+
+      - name: runs_allowed_per_game
+        sql: 1.0 * {runs_allowed} / NULLIF({games}, 0)
+        type: number
+        title: Runs Allowed per Game
+        description: Runs allowed per game. Re-computed from the summed components, so it stays correct at any grouping.
+
+      - name: avg_home_attendance
+        sql: avg_home_attendance
+        type: avg
+        title: Avg Home Attendance
+        description: Average home attendance per game with attendance > 0. Unweighted average of the row-level values.
+
+    pre_aggregations:
+      # None yet -- add once a query pattern is known.

@@ -1,0 +1,211 @@
+cubes:
+  - name: int_team_game_box
+    sql_table: silver.int_team_game_box
+    data_source: default
+    title: Team Game Box
+    description: 'One row per game: each team''s box score, added up from the player lines in int_player_game_stats. Column names match dim_game_details; extra columns are home_/away_at_bats, home_/away_pitching_outs (innings = outs / 3) and home_/away_errors. left_on_base is deliberately left out (player LOB doesn''t sum to team LOB). player_rows = player lines in the game, useful for spotting duplicate loads.'
+
+    joins:
+      - name: dim_games
+        sql: '{CUBE}.game_pk = {dim_games.game_pk}'
+        relationship: many_to_one
+
+    dimensions:
+      - name: game_pk
+        sql: game_pk
+        type: number
+        primary_key: true
+        title: Game PK
+
+    measures:
+      - name: count
+        type: count
+        title: Row Count
+
+      - name: home_runs
+        sql: home_runs
+        type: sum
+        title: Home Team Runs
+
+      - name: home_hits
+        sql: home_hits
+        type: sum
+        title: Home Team Hits
+
+      - name: home_doubles
+        sql: home_doubles
+        type: sum
+        title: Home Team Doubles
+
+      - name: home_triples
+        sql: home_triples
+        type: sum
+        title: Home Team Triples
+
+      - name: home_home_runs
+        sql: home_home_runs
+        type: sum
+        title: Home Team Home Runs
+
+      - name: home_rbi
+        sql: home_rbi
+        type: sum
+        title: Home Team RBI
+
+      - name: home_stolen_bases
+        sql: home_stolen_bases
+        type: sum
+        title: Home Team Stolen Bases
+
+      - name: home_strikeouts
+        sql: home_strikeouts
+        type: sum
+        title: Home Team Strikeouts
+
+      - name: home_walks
+        sql: home_walks
+        type: sum
+        title: Home Team Walks
+
+      - name: home_at_bats
+        sql: home_at_bats
+        type: sum
+        title: Home Team At Bats
+
+      - name: home_pitching_strikeouts
+        sql: home_pitching_strikeouts
+        type: sum
+        title: Home Team Pitching Strikeouts
+
+      - name: home_pitching_walks
+        sql: home_pitching_walks
+        type: sum
+        title: Home Team Pitching Walks
+
+      - name: home_pitching_hits_allowed
+        sql: home_pitching_hits_allowed
+        type: sum
+        title: Home Team Pitching Hits Allowed
+
+      - name: home_pitching_runs_allowed
+        sql: home_pitching_runs_allowed
+        type: sum
+        title: Home Team Pitching Runs Allowed
+
+      - name: home_pitching_earned_runs
+        sql: home_pitching_earned_runs
+        type: sum
+        title: Home Team Pitching Earned Runs
+
+      - name: home_pitching_home_runs_allowed
+        sql: home_pitching_home_runs_allowed
+        type: sum
+        title: Home Team Pitching Home Runs Allowed
+
+      - name: home_pitching_outs
+        sql: home_pitching_outs
+        type: sum
+        title: Home Team Pitching Outs
+
+      - name: home_errors
+        sql: home_errors
+        type: sum
+        title: Home Team Errors
+
+      - name: away_runs
+        sql: away_runs
+        type: sum
+        title: Away Team Runs
+
+      - name: away_hits
+        sql: away_hits
+        type: sum
+        title: Away Team Hits
+
+      - name: away_doubles
+        sql: away_doubles
+        type: sum
+        title: Away Team Doubles
+
+      - name: away_triples
+        sql: away_triples
+        type: sum
+        title: Away Team Triples
+
+      - name: away_home_runs
+        sql: away_home_runs
+        type: sum
+        title: Away Team Home Runs
+
+      - name: away_rbi
+        sql: away_rbi
+        type: sum
+        title: Away Team RBI
+
+      - name: away_stolen_bases
+        sql: away_stolen_bases
+        type: sum
+        title: Away Team Stolen Bases
+
+      - name: away_strikeouts
+        sql: away_strikeouts
+        type: sum
+        title: Away Team Strikeouts
+
+      - name: away_walks
+        sql: away_walks
+        type: sum
+        title: Away Team Walks
+
+      - name: away_at_bats
+        sql: away_at_bats
+        type: sum
+        title: Away Team At Bats
+
+      - name: away_pitching_strikeouts
+        sql: away_pitching_strikeouts
+        type: sum
+        title: Away Team Pitching Strikeouts
+
+      - name: away_pitching_walks
+        sql: away_pitching_walks
+        type: sum
+        title: Away Team Pitching Walks
+
+      - name: away_pitching_hits_allowed
+        sql: away_pitching_hits_allowed
+        type: sum
+        title: Away Team Pitching Hits Allowed
+
+      - name: away_pitching_runs_allowed
+        sql: away_pitching_runs_allowed
+        type: sum
+        title: Away Team Pitching Runs Allowed
+
+      - name: away_pitching_earned_runs
+        sql: away_pitching_earned_runs
+        type: sum
+        title: Away Team Pitching Earned Runs
+
+      - name: away_pitching_home_runs_allowed
+        sql: away_pitching_home_runs_allowed
+        type: sum
+        title: Away Team Pitching Home Runs Allowed
+
+      - name: away_pitching_outs
+        sql: away_pitching_outs
+        type: sum
+        title: Away Team Pitching Outs
+
+      - name: away_errors
+        sql: away_errors
+        type: sum
+        title: Away Team Errors
+
+      - name: player_rows
+        sql: player_rows
+        type: sum
+        title: Player Rows
+
+    pre_aggregations:
+      # None yet -- add once a query pattern is known.

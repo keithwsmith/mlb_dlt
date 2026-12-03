@@ -331,6 +331,12 @@ cubes:
         type: time
         public: false
 
+      # Added for the new model columns (Nov 2026 models).
+      - name: player_id
+        sql: player_id
+        type: number
+        public: false
+
     measures:
       - name: count
         type: count

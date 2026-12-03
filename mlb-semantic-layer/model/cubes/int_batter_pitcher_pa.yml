@@ -1,0 +1,326 @@
+cubes:
+  - name: int_batter_pitcher_pa
+    sql_table: silver.int_batter_pitcher_pa
+    data_source: default
+    title: Batter Pitcher PA
+    description: One row per plate appearance (regular season, final games) with the batter, the pitcher MLB credits with the PA, the result (from stg_play_events.result_event_type) as 0/1 flags, and per-PA pitch and contact numbers. Source for gold_batter_pitcher_season and gold_batter_pitcher_career. Excludes truncated_pa; pitchless intentional walks (2017+) are not in pitch data and so are missing.
+
+    joins:
+      - name: dim_games
+        sql: '{CUBE}.game_pk = {dim_games.game_pk}'
+        relationship: many_to_one
+
+      - name: dim_season
+        sql: '{CUBE}.season = {dim_season.season}'
+        relationship: many_to_one
+
+    dimensions:
+      - name: is_hard_hit
+        sql: is_hard_hit
+        type: number
+        public: false
+
+      - name: has_result
+        sql: has_result
+        type: number
+        public: false
+
+      - name: is_single
+        sql: is_single
+        type: number
+        public: false
+
+      - name: is_double
+        sql: is_double
+        type: number
+        public: false
+
+      - name: is_triple
+        sql: is_triple
+        type: number
+        public: false
+
+      - name: is_home_run
+        sql: is_home_run
+        type: number
+        public: false
+
+      - name: is_walk
+        sql: is_walk
+        type: number
+        public: false
+
+      - name: is_intentional_walk
+        sql: is_intentional_walk
+        type: number
+        public: false
+
+      - name: is_strikeout
+        sql: is_strikeout
+        type: number
+        public: false
+
+      - name: is_hit_by_pitch
+        sql: is_hit_by_pitch
+        type: number
+        public: false
+
+      - name: is_sac_fly
+        sql: is_sac_fly
+        type: number
+        public: false
+
+      - name: is_sac_bunt
+        sql: is_sac_bunt
+        type: number
+        public: false
+
+      - name: is_catcher_interference
+        sql: is_catcher_interference
+        type: number
+        public: false
+
+      - name: is_gidp
+        sql: is_gidp
+        type: number
+        public: false
+
+      - name: is_barrel
+        sql: is_barrel
+        type: number
+        public: false
+
+      - name: is_hit
+        sql: is_hit
+        type: number
+        public: false
+
+      - name: is_at_bat
+        sql: is_at_bat
+        type: number
+        public: false
+
+      - name: pa_key
+        sql: pa_key
+        type: string
+        public: false
+        description: Surrogate key from game_pk + at_bat_index.
+
+      - name: game_pk
+        sql: game_pk
+        type: number
+        primary_key: true
+        title: Game PK
+        description: MLB game id.
+
+      - name: season
+        sql: season
+        type: number
+        title: Season
+        description: Season year.
+
+      - name: game_date
+        sql: game_date
+        type: time
+        title: Game Date
+
+      - name: at_bat_index
+        sql: at_bat_index
+        type: number
+        primary_key: true
+        title: At Bat Index
+        description: Plate appearance index within the game.
+
+      - name: batter_id
+        sql: batter_id
+        type: number
+        public: false
+        description: Batter id.
+
+      - name: batter_name
+        sql: batter_name
+        type: string
+        title: Batter Name
+
+      - name: batter_side
+        sql: batter_side
+        type: string
+        title: Batter Side
+
+      - name: pitcher_id
+        sql: pitcher_id
+        type: number
+        public: false
+        description: Pitcher credited with the plate appearance.
+
+      - name: pitcher_name
+        sql: pitcher_name
+        type: string
+        title: Pitcher Name
+
+      - name: pitcher_hand
+        sql: pitcher_hand
+        type: string
+        title: Pitcher Hand
+
+      - name: event_type
+        sql: event_type
+        type: string
+        title: Event Type
+        description: Plate-appearance result (lower-case MLB eventType, e.g. single, walk, field_out). NULL when not recorded.
+
+    measures:
+      - name: count
+        type: count
+        title: Row Count
+
+      - name: hard_hit_count
+        sql: is_hard_hit
+        type: sum
+        title: Hard Hit Count
+
+      - name: result_count
+        sql: has_result
+        type: sum
+        title: Result Count
+
+      - name: single_count
+        sql: is_single
+        type: sum
+        title: Single Count
+
+      - name: double_count
+        sql: is_double
+        type: sum
+        title: Double Count
+
+      - name: triple_count
+        sql: is_triple
+        type: sum
+        title: Triple Count
+
+      - name: home_runs
+        sql: is_home_run
+        type: sum
+        title: Home Runs
+
+      - name: walks
+        sql: is_walk
+        type: sum
+        title: Walks
+
+      - name: intentional_walk_count
+        sql: is_intentional_walk
+        type: sum
+        title: Intentional Walk Count
+
+      - name: strikeouts
+        sql: is_strikeout
+        type: sum
+        title: Strikeouts
+
+      - name: hit_by_pitch_count
+        sql: is_hit_by_pitch
+        type: sum
+        title: Hit By Pitch Count
+
+      - name: sac_fly_count
+        sql: is_sac_fly
+        type: sum
+        title: Sac Fly Count
+
+      - name: sac_bunt_count
+        sql: is_sac_bunt
+        type: sum
+        title: Sac Bunt Count
+
+      - name: catcher_interference_count
+        sql: is_catcher_interference
+        type: sum
+        title: Catcher Interference Count
+
+      - name: gidp_count
+        sql: is_gidp
+        type: sum
+        title: Gidp Count
+
+      - name: pitches
+        sql: pitches
+        type: sum
+        title: Pitches
+
+      - name: swings
+        sql: swings
+        type: sum
+        title: Swings
+
+      - name: whiffs
+        sql: whiffs
+        type: sum
+        title: Whiffs
+
+      - name: called_strikes
+        sql: called_strikes
+        type: sum
+        title: Called Strikes
+
+      - name: tracked_pitches
+        sql: tracked_pitches
+        type: sum
+        title: Tracked Pitches
+
+      - name: pitches_outside_zone
+        sql: pitches_outside_zone
+        type: sum
+        title: Pitches Outside Zone
+
+      - name: chases
+        sql: chases
+        type: sum
+        title: Chases
+
+      - name: release_speed_sum
+        sql: release_speed_sum
+        type: sum
+        title: Release Speed Sum
+
+      - name: release_speed_count
+        sql: release_speed_count
+        type: sum
+        title: Release Speed Count
+
+      - name: barrel_count
+        sql: is_barrel
+        type: sum
+        title: Barrel Count
+
+      - name: hits
+        sql: is_hit
+        type: sum
+        title: Hits
+
+      - name: total_bases
+        sql: total_bases
+        type: sum
+        title: Total Bases
+        description: 0-4 bases for the hit.
+
+      - name: at_bats
+        sql: is_at_bat
+        type: sum
+        title: At Bats
+
+      - name: exit_velocity
+        sql: exit_velocity
+        type: max
+        title: Exit Velocity
+        description: Highest row-level value.
+
+      - name: launch_angle
+        sql: launch_angle
+        type: max
+        title: Launch Angle
+        description: Highest row-level value.
+
+    pre_aggregations:
+      # None yet -- add once a query pattern is known.

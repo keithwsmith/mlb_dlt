@@ -5,10 +5,9 @@ cubes:
 
     joins:
       - name: dim_teams
-        # FAN-OUT RISK: no season column currently exposed to complete
-        # dim_teams' real (team_id, season) compound key. Unreviewed
-        # auto-scaffold overall -- needs a proper pass.
-        sql: "{CUBE}.team_id = {dim_teams.team_id}"
+        # Compound join on (team_id, season), dim_teams\' real key. season is
+        # exposed in this cube now, which removes the earlier fan-out risk.
+        sql: "{CUBE}.team_id = {dim_teams.team_id} AND {CUBE}.season = {dim_teams.season}"
         relationship: many_to_one
 
       - name: dim_venue
@@ -72,9 +71,81 @@ cubes:
         type: number
         title: "Game # in Series"
 
+      # Added for the new model columns (Nov 2026 models).
+      - name: team_score
+        sql: team_score
+        type: number
+        title: Team Score
+        description: Runs scored by team_id. 35 games from the 2000 season with no recorded score anywhere in the warehouse are excluded from this model entirely (see CONFIRMED DATA GAP note in model header) -- not_null holds because those rows never make it in, not because they were backfilled.
+
+      - name: opponent_score
+        sql: opponent_score
+        type: number
+        title: Opponent Score
+        description: Runs scored by opponent_team_id. Same 35-game 2000-season exclusion as team_score -- see CONFIRMED DATA GAP note in model header.
+
+      - name: is_interleague
+        sql: is_interleague
+        type: number
+        public: false
+
+      - name: season
+        sql: season
+        type: number
+        title: Season
+        description: Season year the game was played in.
+
+      - name: opponent_team_id
+        sql: opponent_team_id
+        type: number
+        public: false
+        description: The team on the other side of this game.
+
+      - name: is_home
+        sql: is_home
+        type: number
+        title: Is Home
+        description: 1 if team_id was the home team for this game, 0 if away.
+
+      - name: start_hour
+        sql: start_hour
+        type: number
+        title: Start Hour
+        description: Hour-of-day (24-hour, 0-23) of first pitch, parsed from the "HH:MM" local wall-clock string loaded in game_details (see mlb_load.py). NULL when first_pitch couldn't be parsed or was never captured for the game.
+
+      - name: series_id
+        sql: series_id
+        type: number
+        title: Series ID
+        description: 'Derived running counter identifying which series this game belongs to, scoped to a specific (home_team_id, away_team_id) pairing. NOTE: the same series_id number can recur across different opponent pairings -- always scope by opponent/is_home alongside series_id when grouping (see int_team_game_results_to_date for the pattern). Row-level value.'
+
+      - name: games_in_series
+        sql: games_in_series
+        type: number
+        title: Games in Series
+        description: Total number of games scheduled in this series, passed through from the source.
+
     measures:
       - name: count
         type: count
+
+      # Added for the new model columns (Nov 2026 models).
+      - name: total_team_runs
+        sql: team_score
+        type: sum
+        title: Total Team Runs
+
+      - name: total_opponent_runs
+        sql: opponent_score
+        type: sum
+        title: Total Opponent Runs
+
+      - name: total_interleague_games
+        sql: is_interleague
+        type: sum
+        title: Interleague Games
+        description: 1 if the home and away teams belonged to different leagues that season, 0 otherwise (also 0 -- not unknown -- when either team's league_id couldn't be resolved; see model header).
+
 
 
 

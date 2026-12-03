@@ -1,0 +1,336 @@
+cubes:
+  - name: gold_game_summary
+    sql_table: gold.gold_game_summary
+    data_source: default
+    title: Game Summary
+    description: 'One row per final game (all game types): teams, score, winner, pitchers of record, venue, attendance, length, weather and home-plate umpire. Ready for a dashboard or MLB Explorer without further joins.'
+
+    joins:
+      - name: dim_games
+        sql: '{CUBE}.game_pk = {dim_games.game_pk}'
+        relationship: many_to_one
+
+      - name: dim_season
+        sql: '{CUBE}.season = {dim_season.season}'
+        relationship: many_to_one
+
+    dimensions:
+      - name: away_score
+        sql: away_score
+        type: number
+        title: Away Score
+        description: Away runs.
+
+      - name: home_score
+        sql: home_score
+        type: number
+        title: Home Score
+        description: Home runs.
+
+      - name: is_one_run_game
+        sql: is_one_run_game
+        type: number
+        public: false
+
+      - name: is_shutout
+        sql: is_shutout
+        type: number
+        public: false
+
+      - name: is_tie
+        sql: is_tie
+        type: number
+        public: false
+
+      - name: game_pk
+        sql: game_pk
+        type: number
+        primary_key: true
+        title: Game PK
+        description: MLB game id.
+
+      - name: season
+        sql: season
+        type: number
+        title: Season
+        description: Season year.
+
+      - name: game_type
+        sql: game_type
+        type: string
+        title: Game Type
+        description: Game type code (R = regular season).
+
+      - name: game_type_desc
+        sql: game_type_desc
+        type: string
+        title: Game Type Desc
+        description: Game type description.
+
+      - name: game_date
+        sql: game_date
+        type: time
+        title: Game Date
+        description: Game date.
+
+      # Text copies of game_date (added Dec 2026). The app uses these instead of a
+      # day/month time dimension, which came back as null through Cube's REST API
+      # on this deployment (every month-by-month / per-game date was None).
+      # CONVERT style 23 = yyyy-mm-dd; char(7) keeps yyyy-mm.
+      - name: game_day
+        sql: "CONVERT(char(10), {CUBE}.game_date, 23)"
+        type: string
+        title: "Game Day"
+        description: "Game date as text, yyyy-mm-dd. Use for per-game lists."
+
+      - name: game_month
+        sql: "CONVERT(char(7), {CUBE}.game_date, 23)"
+        type: string
+        title: "Game Month"
+        description: "Game month as text, yyyy-mm. Use for month-by-month totals."
+
+      - name: game_datetime
+        sql: game_datetime
+        type: time
+        title: Game Datetime
+        description: Scheduled start.
+
+      - name: day_night
+        sql: day_night
+        type: string
+        title: Day Night
+        description: day or night.
+
+      - name: double_header
+        sql: double_header
+        type: string
+        title: Double Header
+        description: Doubleheader flag from the schedule.
+
+      - name: game_number
+        sql: game_number
+        type: number
+        title: Game Number
+        description: Game number within a doubleheader.
+
+      - name: series_description
+        sql: series_description
+        type: string
+        title: Series Description
+        description: Series description.
+
+      - name: series_game_number
+        sql: series_game_number
+        type: number
+        title: Series Game Number
+        description: Game number within the series.
+
+      - name: games_in_series
+        sql: games_in_series
+        type: number
+        title: Games in Series
+        description: Games in the series.
+
+      - name: away_team_id
+        sql: away_team_id
+        type: number
+        public: false
+        description: Away team id.
+
+      - name: away_team_name
+        sql: away_team_name
+        type: string
+        title: Away Team Name
+        description: Away team name.
+
+      - name: away_abbreviation
+        sql: away_abbreviation
+        type: string
+        title: Away Abbreviation
+        description: Away team abbreviation (dim_teams, same season).
+
+      - name: away_league_name
+        sql: away_league_name
+        type: string
+        title: Away League Name
+        description: Away team league.
+
+      - name: home_team_id
+        sql: home_team_id
+        type: number
+        public: false
+        description: Home team id.
+
+      - name: home_team_name
+        sql: home_team_name
+        type: string
+        title: Home Team Name
+        description: Home team name.
+
+      - name: home_abbreviation
+        sql: home_abbreviation
+        type: string
+        title: Home Abbreviation
+        description: Home team abbreviation (dim_teams, same season).
+
+      - name: home_league_name
+        sql: home_league_name
+        type: string
+        title: Home League Name
+        description: Home team league.
+
+      - name: winning_team_name
+        sql: winning_team_name
+        type: string
+        title: Winning Team Name
+        description: Winner (NULL for a tie).
+
+      - name: losing_team_name
+        sql: losing_team_name
+        type: string
+        title: Losing Team Name
+        description: Loser (NULL for a tie).
+
+      - name: score_line
+        sql: score_line
+        type: number
+        title: Score Line
+        description: Readable score, e.g. "NYY 5 @ BOS 3".
+
+      - name: run_margin
+        sql: run_margin
+        type: number
+        title: Run Margin
+        description: Absolute run difference.
+
+      - name: winning_pitcher_id
+        sql: winning_pitcher_id
+        type: number
+        public: false
+        description: Winning pitcher id.
+
+      - name: winning_pitcher_name
+        sql: winning_pitcher_name
+        type: string
+        title: Winning Pitcher Name
+        description: Winning pitcher.
+
+      - name: losing_pitcher_id
+        sql: losing_pitcher_id
+        type: number
+        public: false
+        description: Losing pitcher id.
+
+      - name: losing_pitcher_name
+        sql: losing_pitcher_name
+        type: string
+        title: Losing Pitcher Name
+        description: Losing pitcher.
+
+      - name: save_pitcher_id
+        sql: save_pitcher_id
+        type: number
+        public: false
+        description: Save pitcher id.
+
+      - name: save_pitcher_name
+        sql: save_pitcher_name
+        type: string
+        title: Save Pitcher Name
+        description: Save pitcher.
+
+      - name: venue_id
+        sql: venue_id
+        type: number
+        public: false
+        description: Venue id.
+
+      - name: venue_name
+        sql: venue_name
+        type: string
+        title: Venue Name
+        description: Venue name.
+
+      - name: game_duration_minutes
+        sql: game_duration_minutes
+        type: string
+        title: Game Duration Minutes
+        description: Game length in minutes.
+
+      - name: weather_condition
+        sql: weather_condition
+        type: string
+        title: Weather Condition
+        description: Weather condition.
+
+      - name: weather_temp
+        sql: weather_temp
+        type: string
+        title: Weather Temp
+        description: Temperature.
+
+      - name: weather_wind
+        sql: weather_wind
+        type: string
+        title: Weather Wind
+        description: Wind.
+
+      - name: home_plate_umpire
+        sql: home_plate_umpire
+        type: string
+        title: Home Plate Umpire
+        description: Home-plate umpire.
+
+    measures:
+      - name: count
+        type: count
+        title: Row Count
+
+      - name: total_away_runs
+        sql: away_score
+        type: sum
+        title: Total Away Runs
+
+      - name: total_home_runs
+        sql: home_score
+        type: sum
+        title: Total Home Runs
+
+      - name: away_hits
+        sql: away_hits
+        type: sum
+        title: Away Hits
+        description: Away hits.
+
+      - name: home_hits
+        sql: home_hits
+        type: sum
+        title: Home Hits
+        description: Home hits.
+
+      - name: one_run_game_count
+        sql: is_one_run_game
+        type: sum
+        title: One Run Game Count
+        description: 1 if decided by one run.
+
+      - name: shutout_count
+        sql: is_shutout
+        type: sum
+        title: Shutout Count
+        description: 1 if a team scored 0.
+
+      - name: tie_count
+        sql: is_tie
+        type: sum
+        title: Tie Count
+        description: Tie flag from dim_games.
+
+      - name: attendance
+        sql: attendance
+        type: sum
+        title: Attendance
+        description: Attendance.
+
+    pre_aggregations:
+      # None yet -- add once a query pattern is known.

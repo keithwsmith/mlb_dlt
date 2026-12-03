@@ -324,6 +324,115 @@ cubes:
         title: "Source Row ID"
         public: false
 
+      # Added for the new model columns (Nov 2026 models).
+      - name: person_middle_name
+        sql: person_middle_name
+        type: string
+        title: Person Middle Name
+        description: Player middle name.
+
+      - name: person_use_name
+        sql: person_use_name
+        type: string
+        title: Person Use Name
+        description: Preferred first name.
+
+      - name: person_use_last_name
+        sql: person_use_last_name
+        type: string
+        title: Person Use Last Name
+        description: Preferred last name.
+
+      - name: person_name_slug
+        sql: person_name_slug
+        type: string
+        title: Person Name Slug
+        description: URL-friendly name slug.
+
+      - name: person_name_title
+        sql: person_name_title
+        type: string
+        title: Person Name Title
+        description: Name title (e.g. Jr., Sr.).
+
+      - name: person_name_suffix
+        sql: person_name_suffix
+        type: string
+        title: Person Name Suffix
+        description: Name suffix.
+
+      - name: person_name_matrilineal
+        sql: person_name_matrilineal
+        type: string
+        title: Person Name Matrilineal
+        description: Matrilineal name.
+
+      - name: person_pronunciation
+        sql: person_pronunciation
+        type: string
+        title: Person Pronunciation
+        description: Name pronunciation guide.
+
+      - name: person_death_city
+        sql: person_death_city
+        type: string
+        title: Person Death City
+        description: Death city.
+
+      - name: person_death_state_province
+        sql: person_death_state_province
+        type: string
+        title: Person Death State Province
+        description: Death state or province.
+
+      - name: person_death_country
+        sql: person_death_country
+        type: number
+        title: Person Death Country
+        description: Death country.
+
+      - name: person_strike_zone_top
+        sql: person_strike_zone_top
+        type: string
+        title: Person Strike Zone Top
+        description: Top of strike zone.
+
+      - name: person_strike_zone_bottom
+        sql: person_strike_zone_bottom
+        type: string
+        title: Person Strike Zone Bottom
+        description: Bottom of strike zone.
+
+      - name: person_primary_number
+        sql: person_primary_number
+        type: number
+        title: Person Primary Number
+        description: Jersey number.
+
+      - name: person_primary_position_type
+        sql: person_primary_position_type
+        type: string
+        title: Person Primary Position Type
+        description: Primary position type.
+
+      - name: team_spring_league_id
+        sql: team_spring_league_id
+        type: number
+        public: false
+        description: Spring league ID.
+
+      - name: team_spring_league_name
+        sql: team_spring_league_name
+        type: string
+        title: Team Spring League Name
+        description: Spring league name.
+
+      - name: team_spring_league_abbreviation
+        sql: team_spring_league_abbreviation
+        type: string
+        title: Team Spring League Abbreviation
+        description: Spring league abbreviation.
+
     measures:
       - name: count
         type: count

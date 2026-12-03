@@ -88,6 +88,19 @@ cubes:
         type: string
         public: false
 
+      # Added for the new model columns (Nov 2026 models).
+      - name: at_bat_index
+        sql: at_bat_index
+        type: number
+        title: At Bat Index
+        description: MLB's index of the plate appearance within the game. Part of the grain.
+
+      - name: event_index
+        sql: event_index
+        type: number
+        title: Event Index
+        description: MLB's index of the event within the plate appearance. Part of the grain.
+
     measures:
       - name: count
         type: count

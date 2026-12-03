@@ -50,6 +50,157 @@ cubes:
         type: string
         public: false
 
+      # Added for the new model columns (Nov 2026 models).
+      - name: is_active
+        sql: is_active
+        type: number
+        title: Is Active
+
+      - name: season
+        sql: season
+        type: number
+        title: Season
+
+      - name: address1
+        sql: address1
+        type: string
+        title: Address1
+
+      - name: address2
+        sql: address2
+        type: string
+        title: Address2
+
+      - name: city
+        sql: city
+        type: string
+        title: City
+
+      - name: state
+        sql: state
+        type: string
+        title: State
+
+      - name: state_abbrev
+        sql: state_abbrev
+        type: string
+        title: State Abbrev
+
+      - name: postal_code
+        sql: postal_code
+        type: string
+        title: Postal Code
+
+      - name: country
+        sql: country
+        type: string
+        title: Country
+
+      - name: phone
+        sql: phone
+        type: string
+        title: Phone
+
+      - name: latitude
+        sql: latitude
+        type: number
+        title: Latitude
+
+      - name: longitude
+        sql: longitude
+        type: number
+        title: Longitude
+
+      - name: azimuth_angle
+        sql: azimuth_angle
+        type: number
+        title: Azimuth Angle
+
+      - name: elevation_ft
+        sql: elevation_ft
+        type: number
+        title: Elevation (ft)
+
+      - name: time_zone_id
+        sql: time_zone_id
+        type: string
+        public: false
+
+      - name: time_zone_abbrev
+        sql: time_zone_abbrev
+        type: string
+        title: Time Zone Abbrev
+
+      - name: time_zone_offset
+        sql: time_zone_offset
+        type: number
+        title: Time Zone Offset
+
+      - name: time_zone_offset_at_game_time
+        sql: time_zone_offset_at_game_time
+        type: time
+        title: Time Zone Offset At Game Time
+
+      - name: capacity
+        sql: capacity
+        type: number
+        title: Capacity
+
+      - name: turf_type
+        sql: turf_type
+        type: string
+        title: Turf Type
+
+      - name: roof_type
+        sql: roof_type
+        type: string
+        title: Roof Type
+
+      - name: left_line_ft
+        sql: left_line_ft
+        type: number
+        title: Left Line (ft)
+
+      - name: left_field_ft
+        sql: left_field_ft
+        type: number
+        title: Left Field (ft)
+
+      - name: left_center_ft
+        sql: left_center_ft
+        type: number
+        title: Left Center (ft)
+
+      - name: center_field_ft
+        sql: center_field_ft
+        type: number
+        title: Center Field (ft)
+
+      - name: right_center_ft
+        sql: right_center_ft
+        type: number
+        title: Right Center (ft)
+
+      - name: right_field_ft
+        sql: right_field_ft
+        type: number
+        title: Right Field (ft)
+
+      - name: right_line_ft
+        sql: right_line_ft
+        type: number
+        title: Right Line (ft)
+
+      - name: dlt_load_id
+        sql: dlt_load_id
+        type: string
+        public: false
+
+      - name: venue_source
+        sql: venue_source
+        type: string
+        title: Venue Source
+
     measures:
       - name: count
         type: count

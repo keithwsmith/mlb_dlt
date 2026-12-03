@@ -34,6 +34,22 @@ cubes:
         primary_key: true
         title: "Date"
 
+      # Text copies of game_date (added Dec 2026). The app uses these instead of a
+      # day/month time dimension, which came back as null through Cube's REST API
+      # on this deployment (every month-by-month / per-game date was None).
+      # CONVERT style 23 = yyyy-mm-dd; char(7) keeps yyyy-mm.
+      - name: game_day
+        sql: "CONVERT(char(10), {CUBE}.game_date, 23)"
+        type: string
+        title: "Game Day"
+        description: "Game date as text, yyyy-mm-dd. Use for per-game lists."
+
+      - name: game_month
+        sql: "CONVERT(char(7), {CUBE}.game_date, 23)"
+        type: string
+        title: "Game Month"
+        description: "Game month as text, yyyy-mm. Use for month-by-month totals."
+
       - name: team_name
         sql: team_name
         type: string

@@ -153,6 +153,25 @@ cubes:
         # to avoid fanning out across a player's full version history --
         # without this dimension existing, that join could not have worked.
 
+      # Added for the new model columns (Nov 2026 models).
+      - name: affiliate_team_id
+        sql: affiliate_team_id
+        type: number
+        public: false
+        description: Minor league club for minor league versions (dw.milb_players.current_team_id). NULL for MLB versions; team_id holds the MLB organization in both cases.
+
+      - name: affiliate_team_name
+        sql: affiliate_team_name
+        type: string
+        title: Affiliate Team Name
+        description: Name of affiliate_team_id.
+
+      - name: level
+        sql: level
+        type: string
+        title: Level
+        description: '''MLB'' when the version comes from the 40-man rosters (stg_rosters); otherwise the minor league level from dw.milb_players. Part of change_hash, so a promotion or demotion starts a new version.'
+
     measures:
       - name: count
         type: count

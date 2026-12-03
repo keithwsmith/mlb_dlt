@@ -215,6 +215,17 @@ cubes:
         title: "Batting Avg (season, cumulative)"
         # Retyped from string -> number, same reasoning as pitching_era_to_date.
 
+      # Added for the new model columns (Nov 2026 models).
+      - name: game_pk
+        sql: game_pk
+        type: number
+        title: Game PK
+
+      - name: first_game_pk
+        sql: first_game_pk
+        type: number
+        title: First Game PK
+
     measures:
       - name: count
         type: count
@@ -264,6 +275,118 @@ cubes:
         sql: pitching_era_to_date
         type: max
         title: "Season ERA (as of latest date in range)"
+
+      # Added for the new model columns (Nov 2026 models).
+      - name: total_pitching_outs_recorded_day
+        sql: pitching_outs_recorded_day
+        type: sum
+        title: Pitching Outs Recorded Day
+
+      - name: total_pitching_hits_allowed_day
+        sql: pitching_hits_allowed_day
+        type: sum
+        title: Pitching Hits Allowed Day
+
+      - name: total_pitching_runs_allowed_day
+        sql: pitching_runs_allowed_day
+        type: sum
+        title: Pitching Runs Allowed Day
+
+      - name: total_pitching_earned_runs_day
+        sql: pitching_earned_runs_day
+        type: sum
+        title: Pitching Earned Runs Day
+
+      - name: total_pitching_walks_day
+        sql: pitching_walks_day
+        type: sum
+        title: Pitching Walks Day
+
+      - name: total_pitching_strikeouts_day
+        sql: pitching_strikeouts_day
+        type: sum
+        title: Pitching Strikeouts Day
+
+      - name: total_pitching_home_runs_allowed_day
+        sql: pitching_home_runs_allowed_day
+        type: sum
+        title: Pitching Home Runs Allowed Day
+
+      - name: total_fielding_putouts_day
+        sql: fielding_putouts_day
+        type: sum
+        title: Fielding Putouts Day
+
+      - name: total_fielding_assists_day
+        sql: fielding_assists_day
+        type: sum
+        title: Fielding Assists Day
+
+      - name: total_fielding_errors_day
+        sql: fielding_errors_day
+        type: sum
+        title: Fielding Errors Day
+
+      - name: total_fielding_chances_day
+        sql: fielding_chances_day
+        type: sum
+        title: Fielding Chances Day
+
+      - name: total_batting_at_bats_day
+        sql: batting_at_bats_day
+        type: sum
+        title: Batting At Bats Day
+
+      - name: total_batting_runs_day
+        sql: batting_runs_day
+        type: sum
+        title: Batting Runs Day
+
+      - name: total_batting_hits_day
+        sql: batting_hits_day
+        type: sum
+        title: Batting Hits Day
+
+      - name: total_batting_doubles_day
+        sql: batting_doubles_day
+        type: sum
+        title: Batting Doubles Day
+
+      - name: total_batting_triples_day
+        sql: batting_triples_day
+        type: sum
+        title: Batting Triples Day
+
+      - name: total_batting_home_runs_day
+        sql: batting_home_runs_day
+        type: sum
+        title: Batting Home Runs Day
+
+      - name: total_batting_rbi_day
+        sql: batting_rbi_day
+        type: sum
+        title: Batting RBI Day
+
+      - name: total_batting_walks_day
+        sql: batting_walks_day
+        type: sum
+        title: Batting Walks Day
+
+      - name: total_batting_strikeouts_day
+        sql: batting_strikeouts_day
+        type: sum
+        title: Batting Strikeouts Day
+
+      - name: total_batting_stolen_bases_day
+        sql: batting_stolen_bases_day
+        type: sum
+        title: Batting Stolen Bases Day
+
+      - name: total_batting_left_on_base_day
+        sql: batting_left_on_base_day
+        type: sum
+        title: Batting Left On Base Day
+
 
     pre_aggregations:
       # Deliberately left empty. This table's own grain already IS a

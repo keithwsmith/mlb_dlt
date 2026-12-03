@@ -264,6 +264,17 @@ cubes:
         type: string
         public: false
 
+      # Added for the new model columns (Nov 2026 models).
+      - name: is_postponed
+        sql: is_postponed
+        type: number
+        public: false
+
+      - name: is_cancelled
+        sql: is_cancelled
+        type: number
+        public: false
+
     measures:
       - name: count
         type: count
@@ -320,6 +331,20 @@ cubes:
         sql: away_team_id
         type: count_distinct
         title: "Distinct Away Teams"
+
+      # Added for the new model columns (Nov 2026 models).
+      - name: total_postponed_games
+        sql: is_postponed
+        type: sum
+        title: Postponed Games
+        description: 'Derived: 1 if detailed_state is Postponed. Postponed games are kept in this table (some have pitches from before the postponement); filter on this flag in reports.'
+
+      - name: total_cancelled_games
+        sql: is_cancelled
+        type: sum
+        title: Cancelled Games
+        description: 'Derived: 1 if detailed_state is Cancelled. Cancelled games are kept in this table; filter on this flag in reports.'
+
 
     pre_aggregations:
       # Unlike the lookup-table cubes (dim_award, dim_game_type,

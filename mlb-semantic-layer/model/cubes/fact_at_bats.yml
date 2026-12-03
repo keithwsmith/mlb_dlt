@@ -170,6 +170,62 @@ cubes:
         type: string
         public: false
 
+      # Added for the new model columns (Nov 2026 models).
+      - name: result_is_hit
+        sql: result_is_hit
+        type: number
+        public: false
+
+      - name: has_final_pitch
+        sql: has_final_pitch
+        type: number
+        public: false
+
+      - name: is_complete_pa
+        sql: is_complete_pa
+        type: number
+        public: false
+
+      - name: is_hit
+        sql: is_hit
+        type: number
+        public: false
+
+      - name: is_home_run
+        sql: is_home_run
+        type: number
+        public: false
+
+      - name: is_strikeout
+        sql: is_strikeout
+        type: number
+        public: false
+
+      - name: is_walk
+        sql: is_walk
+        type: number
+        public: false
+
+      - name: is_at_bat
+        sql: is_at_bat
+        type: number
+        public: false
+
+      - name: result_event_type
+        sql: result_event_type
+        type: string
+        title: Result Event Type
+
+      - name: result_event
+        sql: result_event
+        type: string
+        title: Result Event
+
+      - name: result_description
+        sql: result_description
+        type: string
+        title: Result Description
+
     measures:
       - name: count
         type: count
@@ -268,6 +324,58 @@ cubes:
         # a 10-pitch at-bat count equally here. Not pitch-count-accurate;
         # a true weighted average would need to go back to
         # int_pitches_enriched instead.
+
+      # Added for the new model columns (Nov 2026 models).
+      - name: total_result_rbi
+        sql: result_rbi
+        type: sum
+        title: Result RBI
+
+      - name: total_pitches_ending_in_hit
+        sql: result_is_hit
+        type: sum
+        title: Pitches Ending in Hit
+
+      - name: total_pas_with_final_pitch
+        sql: has_final_pitch
+        type: sum
+        title: PAs With Final Pitch
+
+      - name: total_completed_pas
+        sql: is_complete_pa
+        type: sum
+        title: Completed PAs
+
+      - name: total_hits
+        sql: is_hit
+        type: sum
+        title: Hits
+
+      - name: total_home_runs
+        sql: is_home_run
+        type: sum
+        title: Home Runs
+
+      - name: total_strikeouts
+        sql: is_strikeout
+        type: sum
+        title: Strikeouts
+
+      - name: total_walks
+        sql: is_walk
+        type: sum
+        title: Walks
+
+      - name: total_at_bats
+        sql: is_at_bat
+        type: sum
+        title: At Bats
+
+      - name: total_bases
+        sql: total_bases
+        type: sum
+        title: Total Bases
+
 
     pre_aggregations:
       # Real fact-shaped table with a genuine time column (ab_start_time)

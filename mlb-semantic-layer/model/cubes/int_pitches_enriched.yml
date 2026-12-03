@@ -485,6 +485,67 @@ cubes:
         type: string
         public: false
 
+      # Added for the new model columns (Nov 2026 models).
+      - name: is_final_pitch
+        sql: is_final_pitch
+        type: number
+        public: false
+
+      - name: pa_is_complete
+        sql: pa_is_complete
+        type: number
+        public: false
+
+      - name: pa_is_hit
+        sql: pa_is_hit
+        type: number
+        public: false
+
+      - name: pa_is_home_run
+        sql: pa_is_home_run
+        type: number
+        public: false
+
+      - name: pa_is_strikeout
+        sql: pa_is_strikeout
+        type: number
+        public: false
+
+      - name: pa_is_walk
+        sql: pa_is_walk
+        type: number
+        public: false
+
+      - name: pa_is_hit_by_pitch
+        sql: pa_is_hit_by_pitch
+        type: number
+        public: false
+
+      - name: pa_is_at_bat
+        sql: pa_is_at_bat
+        type: number
+        public: false
+
+      - name: result_event_type
+        sql: result_event_type
+        type: string
+        title: Result Event Type
+
+      - name: result_event
+        sql: result_event
+        type: string
+        title: Result Event
+
+      - name: result_description
+        sql: result_description
+        type: string
+        title: Result Description
+
+      - name: result_is_hit
+        sql: result_is_hit
+        type: string
+        title: Result Is Hit
+
     measures:
       - name: count
         type: count
@@ -573,6 +634,63 @@ cubes:
         sql: batter_id
         type: count_distinct
         title: "Distinct Batters"
+
+      # Added for the new model columns (Nov 2026 models).
+      - name: total_result_rbi
+        sql: result_rbi
+        type: sum
+        title: Result RBI
+
+      - name: total_final_pitches
+        sql: is_final_pitch
+        type: sum
+        title: Final Pitches
+
+      - name: total_completed_pas
+        sql: pa_is_complete
+        type: sum
+        title: Completed PAs
+
+      - name: total_pa_hits
+        sql: pa_is_hit
+        type: sum
+        title: PA Hits
+
+      - name: total_pa_home_runs
+        sql: pa_is_home_run
+        type: sum
+        title: PA Home Runs
+
+      - name: total_pa_strikeouts
+        sql: pa_is_strikeout
+        type: sum
+        title: PA Strikeouts
+
+      - name: total_pa_walks
+        sql: pa_is_walk
+        type: sum
+        title: PA Walks
+
+      - name: total_pa_hit_by_pitch
+        sql: pa_is_hit_by_pitch
+        type: sum
+        title: PA Hit By Pitch
+
+      - name: total_pa_at_bats
+        sql: pa_is_at_bat
+        type: sum
+        title: PA At Bats
+
+      - name: total_pa_total_bases
+        sql: pa_total_bases
+        type: sum
+        title: PA Total Bases
+
+      - name: total_pa_rbi
+        sql: pa_rbi
+        type: sum
+        title: PA RBI
+
 
     pre_aggregations:
       # This is a very high-row-count table (one row per pitch across

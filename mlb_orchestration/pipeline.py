@@ -100,13 +100,15 @@ GOLD_SCHEMA = "gold"
 # MODELS
 # ==========================================================
 # Run in this order (one at a time -- see run_all_dimensions).
-# stg_milb_players must come before dim_player, and dim_person after it
+# stg_milb_players and stg_milb_rosters must come before dim_player, and
+# dim_person after it
 # (dim_person reads dim_player plus dw.team_coaches and dw.people_details).
 # dim_player_stats and dim_player_stats_by_date are NOT here: they read
 # int_player_game_stats, which is built in the fact stage, so they run there
 # (see FACT_MODEL_DEPENDENCIES).
 DIMENSION_MODELS = [
-    "stg_play_events", "stg_milb_players", "stg_rosters", "stg_player_transactions",
+    "stg_play_events", "stg_milb_players", "stg_milb_rosters", "stg_rosters",
+    "stg_player_transactions",
     "dim_award", "dim_date", "dim_games", "dim_game_status", "dim_game_type",
     "dim_game_umpires", "dim_challenges", "dim_game_details", "dim_pitch_type",
     "dim_player", "dim_person", "dim_position", "dim_school",
@@ -519,6 +521,7 @@ SOURCE_TABLES = [
     "milb_players",
     "team_coaches",
     "people_details",
+    "milb_rosters",
 ]
 
 
@@ -1177,6 +1180,8 @@ def run_pipeline():
     # a failure here is logged but doesn't stop the core build.
     run_dlt("milb_teams", blocking=False)
     run_dlt("milb_players", blocking=False)
+    # Which affiliate each minor leaguer was on this season (dw.milb_rosters).
+    run_dlt("milb_rosters", blocking=False)
     run_dlt("coaches", table="team_coaches", blocking=False)
     run_dlt("people_details", "--scope coaches", label="people_details_coaches", blocking=False)
     run_dlt("people_details", "--scope awards", label="people_details_awards", blocking=False)

@@ -52,6 +52,46 @@ models:
       - name: affiliate_team_name
         description: Name of affiliate_team_id.
 
+  - name: stg_milb_rosters
+    description: >
+      Minor league rosters by season, from dw.milb_rosters (mlb_load.py
+      milb_rosters). One row per player per affiliate per season (latest
+      load wins). dim_player uses it for the affiliate and roster status of
+      minor league versions, and adds players found only on a roster.
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [player_id, season, affiliate_team_id]
+    columns:
+      - name: player_id
+        description: MLB person id (same id space as stg_rosters.player_id).
+        tests:
+          - not_null
+      - name: season
+        description: Season year.
+        tests:
+          - not_null
+      - name: affiliate_team_id
+        description: The minor league club whose roster this is (milb_rosters.team_id).
+        tests:
+          - not_null
+      - name: affiliate_team_name
+        description: Name of affiliate_team_id (milb_rosters.team_name).
+      - name: sport_id
+        description: Level of the affiliate (11 AAA, 12 AA, 13 High-A, 14 Single-A, 16 Rookie).
+        tests:
+          - not_null:
+              config:
+                severity: warn
+      - name: level
+        description: Level name, same values as stg_milb_players.level.
+      - name: team_id
+        description: MLB parent organization of the affiliate (milb_rosters.parent_org_id).
+      - name: roster_type
+        description: Roster type the row was loaded from.
+      - name: status__code
+        description: Roster status code (e.g. 'A' active, 'D7' 7-day IL).
+
   # ────────────────────────────────────────────────────────────────────────────
   # STG_PLAY_EVENTS
   # One row per pitch / play event within a game at-bat.

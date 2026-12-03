@@ -1,0 +1,361 @@
+cubes:
+  - name: gold_batter_pitcher_season
+    sql_table: gold.gold_batter_pitcher_season
+    data_source: default
+    title: Batter Pitcher Season
+    description: 'One row per batter x pitcher x regular season: the head-to-head slash line, strikeouts and walks, plate discipline and quality of contact. Built from int_batter_pitcher_pa; stat definitions are shared with gold_batter_pitcher_career (macros/batter_pitcher_metrics.sql). Samples are small -- filter on plate_appearances before comparing rates.'
+
+    joins:
+      - name: dim_season
+        sql: '{CUBE}.season = {dim_season.season}'
+        relationship: many_to_one
+
+    dimensions:
+      - name: matchup_key
+        sql: matchup_key
+        type: string
+        public: false
+        description: Surrogate key from season, batter_id, pitcher_id.
+
+      - name: season
+        sql: season
+        type: number
+        primary_key: true
+        title: Season
+        description: Season year.
+
+      - name: batter_id
+        sql: batter_id
+        type: number
+        primary_key: true
+        public: false
+        description: MLB id of the batter.
+
+      - name: batter_name
+        sql: batter_name
+        type: string
+        title: Batter Name
+        description: Batter name.
+
+      - name: batter_side
+        sql: batter_side
+        type: string
+        title: Batter Side
+        description: Side the batter hit from against this pitcher (L/R).
+
+      - name: pitcher_id
+        sql: pitcher_id
+        type: number
+        primary_key: true
+        public: false
+        description: MLB id of the pitcher.
+
+      - name: pitcher_name
+        sql: pitcher_name
+        type: string
+        title: Pitcher Name
+        description: Pitcher name.
+
+      - name: pitcher_hand
+        sql: pitcher_hand
+        type: string
+        title: Pitcher Hand
+        description: Pitcher's throwing hand (L/R).
+
+      - name: first_faced_date
+        sql: first_faced_date
+        type: time
+        title: First Faced Date
+        description: First game date they faced each other.
+
+      - name: last_faced_date
+        sql: last_faced_date
+        type: time
+        title: Last Faced Date
+        description: Latest game date they faced each other.
+
+    measures:
+      - name: count
+        type: count
+        title: Row Count
+
+      - name: games_faced
+        sql: games_faced
+        type: sum
+        title: Games Faced
+        description: Games in which the batter had a plate appearance against the pitcher.
+
+      - name: plate_appearances
+        sql: plate_appearances
+        type: sum
+        title: Plate Appearances
+        description: Plate appearances (excludes truncated_pa). Pitchless intentional walks (2017+) are not included.
+
+      - name: pa_with_result
+        sql: pa_with_result
+        type: sum
+        title: PA With Result
+        description: Plate appearances with a recorded result; denominator for strikeout_pct and walk_pct.
+
+      - name: at_bats
+        sql: at_bats
+        type: sum
+        title: At Bats
+        description: PA minus walks, HBP, sacrifice flies, sacrifice bunts and catcher's interference.
+
+      - name: hits
+        sql: hits
+        type: sum
+        title: Hits
+        description: Hits.
+
+      - name: singles
+        sql: singles
+        type: sum
+        title: Singles
+        description: Singles.
+
+      - name: doubles
+        sql: doubles
+        type: sum
+        title: Doubles
+        description: Doubles.
+
+      - name: triples
+        sql: triples
+        type: sum
+        title: Triples
+        description: Triples.
+
+      - name: home_runs
+        sql: home_runs
+        type: sum
+        title: Home Runs
+        description: Home runs.
+
+      - name: total_bases
+        sql: total_bases
+        type: sum
+        title: Total Bases
+        description: 1B + 2x2B + 3x3B + 4xHR.
+
+      - name: walks
+        sql: walks
+        type: sum
+        title: Walks
+        description: Walks, including intentional walks.
+
+      - name: intentional_walks
+        sql: intentional_walks
+        type: sum
+        title: Intentional Walks
+        description: Intentional walks that had a pitch (undercounts 2017+).
+
+      - name: strikeouts
+        sql: strikeouts
+        type: sum
+        title: Strikeouts
+        description: Strikeouts (including strikeout double/triple plays).
+
+      - name: hit_by_pitch
+        sql: hit_by_pitch
+        type: sum
+        title: Hit By Pitch
+        description: Times hit by a pitch.
+
+      - name: sac_flies
+        sql: sac_flies
+        type: sum
+        title: Sac Flies
+        description: Sacrifice flies.
+
+      - name: sac_bunts
+        sql: sac_bunts
+        type: sum
+        title: Sac Bunts
+        description: Sacrifice bunts.
+
+      - name: gidp
+        sql: gidp
+        type: sum
+        title: Gidp
+        description: Grounded into double play.
+
+      - name: pitches
+        sql: pitches
+        type: sum
+        title: Pitches
+        description: Pitches seen (pitch-tracking rows).
+
+      - name: swings
+        sql: swings
+        type: sum
+        title: Swings
+        description: Swings.
+
+      - name: whiffs
+        sql: whiffs
+        type: sum
+        title: Whiffs
+        description: Swings and misses.
+
+      - name: called_strikes
+        sql: called_strikes
+        type: sum
+        title: Called Strikes
+        description: Called strikes.
+
+      - name: tracked_pitches
+        sql: tracked_pitches
+        type: sum
+        title: Tracked Pitches
+        description: Pitches with plate location data.
+
+      - name: pitches_outside_zone
+        sql: pitches_outside_zone
+        type: sum
+        title: Pitches Outside Zone
+        description: Tracked pitches outside the strike zone.
+
+      - name: chases
+        sql: chases
+        type: sum
+        title: Chases
+        description: Swings at tracked pitches outside the strike zone.
+
+      - name: avg_pitch_velo
+        sql: avg_pitch_velo
+        type: avg
+        title: Avg Pitch Velo
+        description: Average release speed of the pitches seen (mph). Unweighted average of the row-level values.
+
+      - name: batted_ball_events
+        sql: batted_ball_events
+        type: sum
+        title: Batted Ball Events
+        description: Balls in play with exit velocity.
+
+      - name: avg_exit_velo
+        sql: avg_exit_velo
+        type: avg
+        title: Avg Exit Velo
+        description: Average exit velocity (mph). Unweighted average of the row-level values.
+
+      - name: max_exit_velo
+        sql: max_exit_velo
+        type: max
+        title: Max Exit Velo
+        description: Hardest-hit ball (mph).
+
+      - name: avg_launch_angle
+        sql: avg_launch_angle
+        type: avg
+        title: Avg Launch Angle
+        description: Average launch angle (degrees). Unweighted average of the row-level values.
+
+      - name: hard_hit_balls
+        sql: hard_hit_balls
+        type: sum
+        title: Hard Hit Balls
+        description: Batted balls at 95+ mph.
+
+      - name: barrels
+        sql: barrels
+        type: sum
+        title: Barrels
+        description: Barrels.
+
+      - name: batting_avg
+        sql: 1.0 * {hits} / NULLIF({at_bats}, 0)
+        type: number
+        title: Batting Avg
+        description: H / AB. Re-computed from the summed components, so it stays correct at any grouping.
+
+      - name: on_base_pct
+        sql: 1.0 * ({hits} + {walks} + {hit_by_pitch}) / NULLIF(({at_bats} + {walks} + {hit_by_pitch} + {sac_flies}), 0)
+        type: number
+        title: On Base %
+        description: (H + BB + HBP) / (AB + BB + HBP + SF). Re-computed from the summed components, so it stays correct at any grouping.
+
+      - name: slugging_pct
+        sql: 1.0 * {total_bases} / NULLIF({at_bats}, 0)
+        type: number
+        title: Slugging %
+        description: TB / AB. Re-computed from the summed components, so it stays correct at any grouping.
+
+      - name: ops
+        sql: '{on_base_pct} + {slugging_pct}'
+        type: number
+        title: OPS
+        description: OBP + SLG (NULL when either is NULL). Re-computed from the summed components, so it stays correct at any grouping.
+
+      - name: isolated_power
+        sql: '{slugging_pct} - {batting_avg}'
+        type: number
+        title: Isolated Power
+        description: SLG - AVG. Re-computed from the summed components, so it stays correct at any grouping.
+
+      - name: strikeout_pct
+        sql: 1.0 * {strikeouts} / NULLIF({pa_with_result}, 0)
+        type: number
+        title: Strikeout %
+        description: SO / PA with a result. Re-computed from the summed components, so it stays correct at any grouping.
+        format: percent
+
+      - name: walk_pct
+        sql: 1.0 * {walks} / NULLIF({pa_with_result}, 0)
+        type: number
+        title: Walk %
+        description: BB / PA with a result. Re-computed from the summed components, so it stays correct at any grouping.
+        format: percent
+
+      - name: pitches_per_pa
+        sql: 1.0 * {pitches} / NULLIF({plate_appearances}, 0)
+        type: number
+        title: Pitches per PA
+        description: Pitches / plate appearances. Re-computed from the summed components, so it stays correct at any grouping.
+
+      - name: swing_pct
+        sql: 1.0 * {swings} / NULLIF({pitches}, 0)
+        type: number
+        title: Swing %
+        description: Swings / pitches. Re-computed from the summed components, so it stays correct at any grouping.
+        format: percent
+
+      - name: whiff_pct
+        sql: 1.0 * {whiffs} / NULLIF({swings}, 0)
+        type: number
+        title: Whiff %
+        description: Whiffs / swings. Re-computed from the summed components, so it stays correct at any grouping.
+        format: percent
+
+      - name: chase_pct
+        sql: 1.0 * {chases} / NULLIF({pitches_outside_zone}, 0)
+        type: number
+        title: Chase %
+        description: Chases / pitches outside the zone. Re-computed from the summed components, so it stays correct at any grouping.
+        format: percent
+
+      - name: csw_pct
+        sql: 1.0 * ({called_strikes} + {whiffs}) / NULLIF({pitches}, 0)
+        type: number
+        title: CSW %
+        description: (Called strikes + whiffs) / pitches. Re-computed from the summed components, so it stays correct at any grouping.
+        format: percent
+
+      - name: hard_hit_pct
+        sql: 1.0 * {hard_hit_balls} / NULLIF({batted_ball_events}, 0)
+        type: number
+        title: Hard Hit %
+        description: Hard-hit balls / batted ball events. Re-computed from the summed components, so it stays correct at any grouping.
+        format: percent
+
+      - name: barrel_pct
+        sql: 1.0 * {barrels} / NULLIF({batted_ball_events}, 0)
+        type: number
+        title: Barrel %
+        description: Barrels / batted ball events. Re-computed from the summed components, so it stays correct at any grouping.
+        format: percent
+
+    pre_aggregations:
+      # None yet -- add once a query pattern is known.

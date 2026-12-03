@@ -1,6 +1,18 @@
 cubes:
   - name: dim_team_standings
-    sql_table: silver.dim_team_standings
+    # Series results are window functions. SQL Server won't GROUP BY a window
+    # expression or put one inside COUNT(DISTINCT ...), so they are computed
+    # once here and exposed as plain columns (series_wins_for_team,
+    # series_losses_for_team, series_won). Fixes series_won_count,
+    # series_win_pct and "Windowed functions can only appear in the SELECT".
+    sql: >
+      SELECT s.*,
+             SUM(CAST(s.is_win AS INT))  OVER (PARTITION BY s.team_id, s.series_id, s.season) AS series_wins_for_team,
+             SUM(CAST(s.is_loss AS INT)) OVER (PARTITION BY s.team_id, s.series_id, s.season) AS series_losses_for_team,
+             CASE WHEN SUM(CAST(s.is_win AS INT))  OVER (PARTITION BY s.team_id, s.series_id, s.season)
+                     > SUM(CAST(s.is_loss AS INT)) OVER (PARTITION BY s.team_id, s.series_id, s.season)
+                  THEN 1 ELSE 0 END AS series_won
+      FROM silver.dim_team_standings s
     data_source: default
     title: "Team Standings"
     description: "One row per team per completed game -- the general-purpose standings fact. is_win/is_loss/is_tie are 0/1 flags, safe to SUM() directly (per the model's own header comment) -- that's the intended way to compute win/loss totals, not filtering on `result`."
@@ -51,6 +63,22 @@ cubes:
         type: time
         title: "Game Date"
         description: "For listing/filtering/ordering by each game's date (e.g. 'list every game X played against Y'), put this in `dimensions`, NOT `timeDimensions` -- querying a time-typed field via `timeDimensions` with a `granularity` set renames it in the response to `game_date.<granularity>` (e.g. `game_date.day`), not plain `game_date`, which will read back as missing/None to any code expecting the plain key. Only reach for `timeDimensions` + `granularity` when the question actually asks for bucketing/grouping games into day/week/month periods; for anything else (a plain per-row date, a date-range filter, sorting by date), use `dimensions: [\"dim_team_standings.game_date\"]` with no granularity."
+
+      # Text copies of game_date (added Dec 2026). The app uses these instead of a
+      # day/month time dimension, which came back as null through Cube's REST API
+      # on this deployment (every month-by-month / per-game date was None).
+      # CONVERT style 23 = yyyy-mm-dd; char(7) keeps yyyy-mm.
+      - name: game_day
+        sql: "CONVERT(char(10), {CUBE}.game_date, 23)"
+        type: string
+        title: "Game Day"
+        description: "Game date as text, yyyy-mm-dd. Use for per-game lists."
+
+      - name: game_month
+        sql: "CONVERT(char(7), {CUBE}.game_date, 23)"
+        type: string
+        title: "Game Month"
+        description: "Game month as text, yyyy-mm. Use for month-by-month totals."
 
       - name: game_datetime
         sql: game_datetime
@@ -210,19 +238,19 @@ cubes:
       # season-long or full-series queries; not reliable inside a
       # partial-date-range filter.
       - name: series_wins_for_team
-        sql: "SUM({CUBE}.is_win) OVER (PARTITION BY {CUBE}.team_id, {CUBE}.series_id, {CUBE}.season)"
+        sql: "{CUBE}.series_wins_for_team"
         type: number
         public: false
         description: "Window aggregate: this team's total wins across every game in this series (same value repeated on every row of that team's series). Backs series_won below -- not meant to be queried directly."
 
       - name: series_losses_for_team
-        sql: "SUM({CUBE}.is_loss) OVER (PARTITION BY {CUBE}.team_id, {CUBE}.series_id, {CUBE}.season)"
+        sql: "{CUBE}.series_losses_for_team"
         type: number
         public: false
         description: "Same window shape as series_wins_for_team, for losses. Compared directly against wins (not derived from games_in_series minus wins) so tied games don't get miscounted as a loss for either side."
 
       - name: series_won
-        sql: "CASE WHEN SUM({CUBE}.is_win) OVER (PARTITION BY {CUBE}.team_id, {CUBE}.series_id, {CUBE}.season) > SUM({CUBE}.is_loss) OVER (PARTITION BY {CUBE}.team_id, {CUBE}.series_id, {CUBE}.season) THEN 1 ELSE 0 END"
+        sql: "{CUBE}.series_won"
         type: number
         title: "Won the Series?"
         description: "1 on every row of this team's series if this team won more games than it lost in that series, else 0 (a series split evenly, e.g. 2-2, correctly scores 0 for both teams -- nobody 'won' it). This is a per-GAME-row flag, repeated games_in_series times per series -- do not SUM() this directly to count series won, it will overcount by the series length. Use series_won_count below instead, which counts DISTINCT series."
@@ -285,19 +313,26 @@ cubes:
         sql: "{total_runs_scored} - {total_runs_allowed}"
 
       - name: one_run_games
-        sql: is_one_run_game
+        # FIX: was `sql: is_one_run_game`, a raw column that doesn't exist in
+        # dim_team_standings (it's a dimension defined in this cube), so SQL
+        # Server rejected it. Braces make Cube inline the dimension's SQL.
+        sql: "{is_one_run_game}"
         type: sum
         title: "One-Run Games"
         description: "Count of games (for the team_name in dimensions) decided by exactly one run. E.g. to find which team had the most: dimensions=[team_name], measures=[one_run_games], order by one_run_games desc, limit 1."
 
       - name: distinct_series
-        sql: series_key
+        # FIX: was `sql: series_key` (no such column) -- see one_run_games.
+        sql: "{series_key}"
         type: count_distinct
         title: "Series Played"
         description: "Counts distinct (team, series, season) combinations, not games -- always group by team_name (or filter to one team) when using this, same as any other measure here, otherwise it counts series across every team at once."
 
       - name: series_won_count
-        sql: series_key
+        # FIX: was `sql: series_key` (no such column) -- see one_run_games.
+        # series_won is now a real column (see the cube's sql above), so
+        # this filter works.
+        sql: "{series_key}"
         type: count_distinct
         filters:
           - sql: "{CUBE}.series_won = 1"
