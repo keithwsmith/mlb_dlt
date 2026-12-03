@@ -37,6 +37,8 @@ mlb-semantic-layer/
 │   └── cubes/              # One YAML file per cube (see below)
 ├── cube_test_runner.py     # Tests every cube's measures, dimensions and joins
 ├── requirements.txt        # Python packages for cube_test_runner.py
+├── docker-compose.yml      # Option A: run Cube in Docker
+├── package.json            # Option B: run Cube with Node.js (if you use it)
 └── .env                    # Cube settings: NOT in Git (see Install, step 3)
 ```
 
@@ -77,8 +79,18 @@ cubes:
 
 ## Install Cube
 
-Cube runs in Docker. The steps are for Windows; macOS and Linux are the same
-except for the shell.
+There are two ways to run Cube on your own PC:
+
+- **[Option A: Docker](#option-a-docker)** (recommended by Cube): nothing to
+  install but Docker Desktop, and the same image you would use on a server.
+- **[Option B: Node.js, without Docker](#option-b-nodejs-without-docker)**:
+  runs Cube as a normal program on Windows. Useful when Docker isn't allowed
+  or you want to debug Cube itself.
+
+Both read the same `model/cubes/` folder and the same `.env` settings. The
+steps are for Windows; macOS and Linux are the same except for the shell.
+
+## Option A: Docker
 
 ### 1. Install Docker
 
@@ -115,12 +127,20 @@ CUBEJS_DB_USER=YOUR_DB_USERNAME
 CUBEJS_DB_PASS=YOUR_DB_PASSWORD
 CUBEJS_API_SECRET=any-long-random-string
 CUBEJS_DEV_MODE=true
+# SQL API (Postgres interface) -- off unless CUBEJS_PG_SQL_PORT is set
+CUBEJS_PG_SQL_PORT=15432
+CUBEJS_SQL_USER=YOUR_SQL_API_USER
+CUBEJS_SQL_PASSWORD=YOUR_SQL_API_PASSWORD
 ```
 
 - `host.docker.internal` lets the container reach SQL Server on your own PC.
   For a server elsewhere, use its name or IP address.
 - SQL Server must accept **SQL logins** and **TCP/IP on port 1433**. Check both
   in SQL Server Configuration Manager.
+- `CUBEJS_PG_SQL_PORT` turns on the SQL API; without it nothing listens on
+  port 15432. Clients log in with `CUBEJS_SQL_USER` / `CUBEJS_SQL_PASSWORD`.
+  Set a password even in development mode: with none set, Cube accepts any
+  login.
 - `.env` holds real passwords. It is in `.gitignore`, and the release script
   never copies it.
 
@@ -137,6 +157,95 @@ check its YAML file. `docker compose logs -f cube` shows details.
 > off API authentication and turns on Playground. Never use it on a shared
 > server or one reachable from the internet. For a shared setup, set it to
 > `false` and use a strong `CUBEJS_API_SECRET`.
+
+## Option B: Node.js, without Docker
+
+Cube is also published as Node.js packages, so it can run straight on
+Windows. Cube's own guides only cover Docker, so check the
+[Cube releases](https://github.com/cube-js/cube/releases) for the Node.js
+version the current release needs if a step below fails.
+
+### 1. Install Node.js
+
+Install the current **LTS** version of [Node.js](https://nodejs.org) (this
+includes `npm`). Check it in a new terminal:
+
+```bash
+node --version
+npm --version
+```
+
+### 2. Install Cube and the SQL Server driver in this folder
+
+From the `mlb-semantic-layer` folder:
+
+```bash
+npm init -y
+npm install @cubejs-backend/server @cubejs-backend/mssql-driver
+```
+
+This creates `package.json`, `package-lock.json` and `node_modules/`.
+Commit the first two; `node_modules/` is in `.gitignore` and the release
+script skips it.
+
+Optionally add start commands to `package.json`, so you can use
+`npm run dev`:
+
+```json
+"scripts": {
+  "dev": "cubejs-dev-server",
+  "start": "cubejs-server"
+}
+```
+
+### 3. Create `.env` in this folder
+
+Use the same settings as [Option A, step 3](#3-create-env-in-this-folder),
+with one change: Cube now runs on your PC itself, so point it at SQL Server
+directly instead of through Docker:
+
+```ini
+CUBEJS_DB_HOST=localhost        # or your SQL Server's host name
+```
+
+For a named instance (`SERVER\INSTANCE`), use the host name in
+`CUBEJS_DB_HOST` and the instance's TCP port in `CUBEJS_DB_PORT`. Find the port in
+SQL Server Configuration Manager → TCP/IP → IP Addresses → IPAll.
+
+### 4. Start Cube
+
+```bash
+npx cubejs-dev-server
+```
+
+or `npm run dev` if you added the scripts. Cube reads `.env` and the
+`model/` folder from the current folder, so start it from
+`mlb-semantic-layer`.
+
+- Open <http://localhost:4000> for **Playground**. The REST API is at
+  `http://localhost:4000/cubejs-api/v1`, the SQL API on port `15432`, the
+  same as with Docker. `mlb_ai` and `cube_test_runner.py` work unchanged.
+- `cubejs-dev-server` turns on development mode itself when
+  `CUBEJS_DEV_MODE` is not set. The same warning as Option A applies: your own PC only.
+- Stop Cube with **Ctrl+C**. To run it without development mode, use
+  `npx cubejs-server` with `CUBEJS_DEV_MODE=false` and a strong
+  `CUBEJS_API_SECRET`.
+- To update Cube later: `npm install @cubejs-backend/server@latest @cubejs-backend/mssql-driver@latest`.
+
+### Docker vs. Node.js
+
+| | Docker (Option A) | Node.js (Option B) |
+|---|---|---|
+| Install | Docker Desktop | Node.js LTS + `npm install` |
+| Start | `docker compose up -d` | `npx cubejs-dev-server` |
+| Stop | `docker compose down` | Ctrl+C |
+| `CUBEJS_DB_HOST` for SQL Server on this PC | `host.docker.internal` | `localhost` |
+| Logs | `docker compose logs -f cube` | in the terminal |
+| Runs in the background | yes | no (keep the terminal open) |
+
+If Option B fails while installing or starting (for example a native module
+that won't build on your Node.js version), use Docker: it ships with
+everything Cube needs.
 
 ## Examples
 
@@ -245,8 +354,15 @@ for row in resp.json()["data"]:
 
 ### The same question through the SQL API
 
-Connect any Postgres client to `localhost`, port `15432`. Cubes look like
-tables. Measures are wrapped in `MEASURE()`:
+Connect any Postgres client to `localhost`, port `15432`, with the
+`CUBEJS_SQL_USER` / `CUBEJS_SQL_PASSWORD` from `.env` and any database name
+(for example `cube`):
+
+```bash
+psql -h localhost -p 15432 -U YOUR_SQL_API_USER cube
+```
+
+Cubes look like tables. Measures are wrapped in `MEASURE()`:
 
 ```sql
 SELECT team_name,

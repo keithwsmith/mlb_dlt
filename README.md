@@ -180,7 +180,7 @@ python -m http.server 5500
 - dlt — `pip install dlt[mssql]`
 - dbt-sqlserver — `pip install dbt-sqlserver`
 - dbt-utils — installed automatically via `dbt deps` from `packages.yml`
-- Cube (cube.dev) — for the semantic layer; see `mlb-semantic-layer/README.md`
+- Cube (cube.dev) — for the semantic layer, run with Docker or Node.js; see `mlb-semantic-layer/README.md`
 
 ## Configuration
 
