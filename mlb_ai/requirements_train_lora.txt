@@ -1,0 +1,8 @@
+torch>=2.1.0
+transformers>=4.44.0
+peft>=0.12.0
+datasets>=2.20.0
+accelerate>=0.33.0
+# Optional, only needed if you want 4-bit/8-bit quantized training
+# (recommended if your base model is >1-2B params and you have limited VRAM):
+bitsandbytes>=0.43.0

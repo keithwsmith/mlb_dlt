@@ -1,0 +1,96 @@
+{
+  "examples": [
+{
+  "question": "game_pk, season, game_date, game_score, total_challenges, successful_challenges, unsuccessful_challenges, success_pct per game",
+  "sql": "SELECT g.game_pk, g.season, g.game_date, CASE WHEN g.home_is_winner = 1 THEN g.home_team_name + '-' + CAST(g.home_score AS VARCHAR(10)) + ' ' + g.away_team_name + '-' + CAST(g.away_score AS VARCHAR(10)) WHEN g.away_is_winner = 1 THEN g.away_team_name + '-' + CAST(g.away_score AS VARCHAR(10)) + ' ' + g.home_team_name + '-' + CAST(g.home_score AS VARCHAR(10)) ELSE g.home_team_name + '-' + CAST(g.home_score AS VARCHAR(10)) + ' ' + g.away_team_name + '-' + CAST(g.away_score AS VARCHAR(10)) + ' (Tie)' END AS game_score, COUNT(*) AS total_challenges, SUM(CASE WHEN c.review_is_overturned = 1 THEN 1 ELSE 0 END) AS successful_challenges, SUM(CASE WHEN c.review_is_overturned = 0 THEN 1 ELSE 0 END) AS unsuccessful_challenges, CAST(SUM(CASE WHEN c.review_is_overturned = 1 THEN 1.0 ELSE 0 END) / NULLIF(COUNT(*), 0) * 100 AS DECIMAL(5,2)) AS success_pct FROM silver.dim_challenges c INNER JOIN silver.dim_games g ON c.game_pk = g.game_pk WHERE c.has_review = 1 GROUP BY g.game_pk, g.season, g.game_date, g.home_team_name, g.away_team_name, g.winning_team_id, g.home_is_winner, g.away_is_winner, g.home_score, g.away_score ORDER BY g.game_date, g.game_pk;"
+},
+{
+  "question": "review_player_id, review_player_name, game_pk, season, game_date, game_score, total_challenges, successful_challenges, unsuccessful_challenges, success_pct per player per game",
+  "sql": "SELECT c.review_player_id, c.review_player_name, g.game_pk, g.season, g.game_date, CASE WHEN g.home_is_winner = 1 THEN g.home_team_name + '-' + CAST(g.home_score AS VARCHAR(10)) + ' ' + g.away_team_name + '-' + CAST(g.away_score AS VARCHAR(10)) WHEN g.away_is_winner = 1 THEN g.away_team_name + '-' + CAST(g.away_score AS VARCHAR(10)) + ' ' + g.home_team_name + '-' + CAST(g.home_score AS VARCHAR(10)) ELSE g.home_team_name + '-' + CAST(g.home_score AS VARCHAR(10)) + ' ' + g.away_team_name + '-' + CAST(g.away_score AS VARCHAR(10)) + ' (Tie)' END AS game_score, COUNT(*) AS total_challenges, SUM(CASE WHEN c.review_is_overturned = 1 THEN 1 ELSE 0 END) AS successful_challenges, SUM(CASE WHEN c.review_is_overturned = 0 THEN 1 ELSE 0 END) AS unsuccessful_challenges, CAST(SUM(CASE WHEN c.review_is_overturned = 1 THEN 1.0 ELSE 0 END) / NULLIF(COUNT(*), 0) * 100 AS DECIMAL(5,2)) AS success_pct FROM silver.dim_challenges c INNER JOIN silver.dim_games g ON c.game_pk = g.game_pk WHERE c.has_review = 1 AND c.review_player_id IS NOT NULL GROUP BY c.review_player_id, c.review_player_name, g.season, g.game_date, g.game_pk, g.home_team_name, g.away_team_name, g.winning_team_id, g.home_is_winner, g.away_is_winner, g.home_score, g.away_score ORDER BY g.game_pk, total_challenges DESC;"
+},
+{
+  "question": "team_reviews, season, game_date, game_pk, home_team_name, away_team_name, game_score, total_challenges, successful_challenges, unsuccessful_challenges, success_pct per team per game",
+  "sql": "SELECT c.review_challenge_team_id, CASE WHEN c.review_challenge_team_id = g.home_team_id THEN g.home_team_name WHEN c.review_challenge_team_id = g.away_team_id THEN g.away_team_name ELSE 'Unknown' END AS team_reviews, g.season, g.game_date, g.game_pk, g.home_team_name, g.away_team_name, g.winning_team_id, CASE WHEN g.home_is_winner = 1 THEN g.home_team_name + '-' + CAST(g.home_score AS VARCHAR(10)) + ' ' + g.away_team_name + '-' + CAST(g.away_score AS VARCHAR(10)) WHEN g.away_is_winner = 1 THEN g.away_team_name + '-' + CAST(g.away_score AS VARCHAR(10)) + ' ' + g.home_team_name + '-' + CAST(g.home_score AS VARCHAR(10)) ELSE g.home_team_name + '-' + CAST(g.home_score AS VARCHAR(10)) + ' ' + g.away_team_name + '-' + CAST(g.away_score AS VARCHAR(10)) + ' (Tie)' END AS game_score, COUNT(*) AS total_challenges, SUM(CASE WHEN c.review_is_overturned = 1 THEN 1 ELSE 0 END) AS successful_challenges, SUM(CASE WHEN c.review_is_overturned = 0 THEN 1 ELSE 0 END) AS unsuccessful_challenges, CAST(SUM(CASE WHEN c.review_is_overturned = 1 THEN 1.0 ELSE 0 END) / NULLIF(COUNT(*), 0) * 100 AS DECIMAL(5,2)) AS success_pct FROM silver.dim_challenges c INNER JOIN silver.dim_games g ON c.game_pk = g.game_pk WHERE c.has_review = 1 AND c.review_challenge_team_id IS NOT NULL GROUP BY c.review_challenge_team_id, CASE WHEN c.review_challenge_team_id = g.home_team_id THEN g.home_team_name WHEN c.review_challenge_team_id = g.away_team_id THEN g.away_team_name ELSE 'Unknown' END, g.season, g.game_date, g.game_pk, g.home_team_name, g.away_team_name, g.winning_team_id, g.home_is_winner, g.away_is_winner, g.home_score, g.away_score ORDER BY g.game_date, total_challenges DESC;"
+},
+{
+  "question": "official_id, home_plate_umpire, season, game_date, game_pk, home_team_name, away_team_name, game_score, total_challenges, successful_challenges, unsuccessful_challenges, success_pct per home plate umpire per game",
+  "sql": "SELECT u.official_id, u.full_name AS home_plate_umpire, g.season, g.game_date, g.game_pk, g.home_team_name, g.away_team_name, g.winning_team_id, CASE WHEN g.home_is_winner = 1 THEN g.home_team_name + '-' + CAST(g.home_score AS VARCHAR(10)) + ' ' + g.away_team_name + '-' + CAST(g.away_score AS VARCHAR(10)) WHEN g.away_is_winner = 1 THEN g.away_team_name + '-' + CAST(g.away_score AS VARCHAR(10)) + ' ' + g.home_team_name + '-' + CAST(g.home_score AS VARCHAR(10)) ELSE g.home_team_name + '-' + CAST(g.home_score AS VARCHAR(10)) + ' ' + g.away_team_name + '-' + CAST(g.away_score AS VARCHAR(10)) + ' (Tie)' END AS game_score, COUNT(*) AS total_challenges, SUM(CASE WHEN c.review_is_overturned = 1 THEN 1 ELSE 0 END) AS successful_challenges, SUM(CASE WHEN c.review_is_overturned = 0 THEN 1 ELSE 0 END) AS unsuccessful_challenges, CAST(SUM(CASE WHEN c.review_is_overturned = 1 THEN 1.0 ELSE 0 END) / NULLIF(COUNT(*), 0) * 100 AS DECIMAL(5,2)) AS success_pct FROM silver.dim_challenges c INNER JOIN silver.dim_game_umpires u ON c.game_pk = u.game_pk AND u.official_type = 'Home Plate' INNER JOIN silver.dim_games g ON c.game_pk = g.game_pk WHERE c.has_review = 1 GROUP BY u.official_id, u.full_name, g.season, g.game_date, g.game_pk, g.home_team_name, g.away_team_name, g.winning_team_id, g.home_is_winner, g.away_is_winner, g.home_score, g.away_score ORDER BY g.game_date, total_challenges DESC;"
+},
+{ "question": "game_pk, winning_pitcher_name, losing_pitcher_name, attendance for all games", 
+"sql": "SELECT TOP (100) d.game_pk, d.winning_pitcher_name, d.losing_pitcher_name, d.attendance FROM silver.dim_game_details d ORDER BY d.game_pk;" },
+
+{ "question": "game_pk, attendance, game_duration_minutes, weather_condition, weather_temp, weather_wind for all games", 
+"sql": "SELECT TOP (100) d.game_pk, d.attendance, d.game_duration_minutes, d.weather_condition, d.weather_temp, d.weather_wind FROM silver.dim_game_details d ORDER BY d.game_pk;" },
+
+{ "question": "game_pk, winning_pitcher_name, losing_pitcher_name, save_pitcher_name for all games", 
+"sql": "SELECT TOP (100) d.game_pk, d.winning_pitcher_name, d.losing_pitcher_name, d.save_pitcher_name FROM silver.dim_game_details d WHERE d.winning_pitcher_name IS NOT NULL ORDER BY d.game_pk;" },
+
+{ "question": "game_pk, save_pitcher_name for games where a save was recorded", 
+"sql": "SELECT TOP (100) d.game_pk, d.save_pitcher_name FROM silver.dim_game_details d WHERE d.save_pitcher_id IS NOT NULL ORDER BY d.game_pk;" },
+
+{ "question": "game_pk, winning_pitcher_name and count of wins for each winning pitcher", 
+"sql": "SELECT TOP (100) d.winning_pitcher_name, COUNT(*) AS wins FROM silver.dim_game_details d WHERE d.winning_pitcher_name IS NOT NULL GROUP BY d.winning_pitcher_name ORDER BY wins DESC;" },
+
+{ "question": "game_pk, losing_pitcher_name and count of losses for each losing pitcher", 
+"sql": "SELECT TOP (100) d.losing_pitcher_name, COUNT(*) AS losses FROM silver.dim_game_details d WHERE d.losing_pitcher_name IS NOT NULL GROUP BY d.losing_pitcher_name ORDER BY losses DESC;" },
+
+{ "question": "game_pk, save_pitcher_name and count of saves for each save pitcher", 
+"sql": "SELECT TOP (100) d.save_pitcher_name, COUNT(*) AS saves FROM silver.dim_game_details d WHERE d.save_pitcher_name IS NOT NULL GROUP BY d.save_pitcher_name ORDER BY saves DESC;" },
+
+{ "question": "game_pk, home_runs, away_runs, home_hits, away_hits for all games", 
+"sql": "SELECT TOP (100) d.game_pk, d.home_runs, d.away_runs, d.home_hits, d.away_hits FROM silver.dim_game_details d ORDER BY d.game_pk;" },
+
+{ "question": "game_pk, home_runs, away_runs, total runs for high scoring games where combined runs exceeded 15", 
+"sql": "SELECT TOP (100) d.game_pk, d.home_runs, d.away_runs, d.home_runs + d.away_runs AS total_runs FROM silver.dim_game_details d WHERE d.home_runs IS NOT NULL AND d.away_runs IS NOT NULL AND d.home_runs + d.away_runs > 15 ORDER BY total_runs DESC;" },
+
+{ "question": "game_pk, home_home_runs, away_home_runs and total home runs for games with 3 or more combined home runs", 
+"sql": "SELECT TOP (100) d.game_pk, d.home_home_runs, d.away_home_runs, d.home_home_runs + d.away_home_runs AS total_home_runs FROM silver.dim_game_details d WHERE d.home_home_runs IS NOT NULL AND d.away_home_runs IS NOT NULL AND d.home_home_runs + d.away_home_runs >= 3 ORDER BY total_home_runs DESC;" },
+
+{ "question": "game_pk, home_stolen_bases, away_stolen_bases, total stolen bases per game", 
+"sql": "SELECT TOP (100) d.game_pk, d.home_stolen_bases, d.away_stolen_bases, d.home_stolen_bases + d.away_stolen_bases AS total_stolen_bases FROM silver.dim_game_details d WHERE d.home_stolen_bases IS NOT NULL AND d.away_stolen_bases IS NOT NULL ORDER BY total_stolen_bases DESC;" },
+
+{ "question": "game_pk, home_strikeouts, away_strikeouts batting strikeouts per game", 
+"sql": "SELECT TOP (100) d.game_pk, d.home_strikeouts, d.away_strikeouts, d.home_strikeouts + d.away_strikeouts AS total_strikeouts FROM silver.dim_game_details d WHERE d.home_strikeouts IS NOT NULL AND d.away_strikeouts IS NOT NULL ORDER BY total_strikeouts DESC;" },
+
+{ "question": "game_pk, home_walks, away_walks batting walks per game", 
+"sql": "SELECT TOP (100) d.game_pk, d.home_walks, d.away_walks, d.home_walks + d.away_walks AS total_walks FROM silver.dim_game_details d WHERE d.home_walks IS NOT NULL AND d.away_walks IS NOT NULL ORDER BY total_walks DESC;" },
+
+{ "question": "game_pk, home_left_on_base, away_left_on_base for games where home team left more than 10 runners on base", 
+"sql": "SELECT TOP (100) d.game_pk, d.home_left_on_base, d.away_left_on_base FROM silver.dim_game_details d WHERE d.home_left_on_base > 10 ORDER BY d.home_left_on_base DESC;" },
+
+{ "question": "game_pk, home_doubles, home_triples, away_doubles, away_triples extra base hits per game", "sql": "SELECT TOP (100) d.game_pk, d.home_doubles, d.home_triples, d.away_doubles, d.away_triples FROM silver.dim_game_details d ORDER BY d.game_pk;" },
+
+{ "question": "game_pk, home_rbi, away_rbi total rbi per game", 
+"sql": "SELECT TOP (100) d.game_pk, d.home_rbi, d.away_rbi, d.home_rbi + d.away_rbi AS total_rbi FROM silver.dim_game_details d WHERE d.home_rbi IS NOT NULL AND d.away_rbi IS NOT NULL ORDER BY total_rbi DESC;" },
+
+{ "question": "game_pk, home_pitching_strikeouts, away_pitching_strikeouts total pitching strikeouts per game", 
+"sql": "SELECT TOP (100) d.game_pk, d.home_pitching_strikeouts, d.away_pitching_strikeouts, d.home_pitching_strikeouts + d.away_pitching_strikeouts AS total_pitching_strikeouts FROM silver.dim_game_details d WHERE d.home_pitching_strikeouts IS NOT NULL AND d.away_pitching_strikeouts IS NOT NULL ORDER BY total_pitching_strikeouts DESC;" },
+
+{ "question": "game_pk, home_pitching_walks, away_pitching_walks pitching walks allowed per game", 
+"sql": "SELECT TOP (100) d.game_pk, d.home_pitching_walks, d.away_pitching_walks FROM silver.dim_game_details d WHERE d.home_pitching_walks IS NOT NULL AND d.away_pitching_walks IS NOT NULL ORDER BY d.game_pk;" },
+
+{ "question": "game_pk, home_pitching_hits_allowed, away_pitching_hits_allowed pitching hits allowed per game", "sql": "SELECT TOP (100) d.game_pk, d.home_pitching_hits_allowed, d.away_pitching_hits_allowed FROM silver.dim_game_details d WHERE d.home_pitching_hits_allowed IS NOT NULL AND d.away_pitching_hits_allowed IS NOT NULL ORDER BY d.game_pk;" },
+
+{ "question": "game_pk, home_pitching_earned_runs, away_pitching_earned_runs, home_pitching_runs_allowed, away_pitching_runs_allowed pitching runs per game", "sql": "SELECT TOP (100) d.game_pk, d.home_pitching_earned_runs, d.away_pitching_earned_runs, d.home_pitching_runs_allowed, d.away_pitching_runs_allowed FROM silver.dim_game_details d ORDER BY d.game_pk;" },
+
+{ "question": "game_pk, home_pitching_home_runs_allowed, away_pitching_home_runs_allowed pitching home runs allowed per game", "sql": "SELECT TOP (100) d.game_pk, d.home_pitching_home_runs_allowed, d.away_pitching_home_runs_allowed, d.home_pitching_home_runs_allowed + d.away_pitching_home_runs_allowed AS total_hr_allowed FROM silver.dim_game_details d WHERE d.home_pitching_home_runs_allowed IS NOT NULL AND d.away_pitching_home_runs_allowed IS NOT NULL ORDER BY total_hr_allowed DESC;" },
+
+{ "question": "game_pk, unearned runs for home and away pitching staff per game", "sql": "SELECT TOP (100) d.game_pk, d.home_pitching_runs_allowed - d.home_pitching_earned_runs AS home_unearned_runs, d.away_pitching_runs_allowed - d.away_pitching_earned_runs AS away_unearned_runs FROM silver.dim_game_details d WHERE d.home_pitching_runs_allowed IS NOT NULL AND d.home_pitching_earned_runs IS NOT NULL AND d.away_pitching_runs_allowed IS NOT NULL AND d.away_pitching_earned_runs IS NOT NULL ORDER BY d.game_pk;" },
+
+{ "question": "game_pk, game_duration_minutes for the longest games", "sql": "SELECT TOP (100) d.game_pk, d.game_duration_minutes, d.game_duration_minutes / 60 AS hours, d.game_duration_minutes % 60 AS minutes FROM silver.dim_game_details d WHERE d.game_duration_minutes IS NOT NULL ORDER BY d.game_duration_minutes DESC;" },
+
+{ "question": "game_pk, attendance for the best attended games", "sql": "SELECT TOP (100) d.game_pk, d.attendance FROM silver.dim_game_details d WHERE d.attendance IS NOT NULL ORDER BY d.attendance DESC;" },
+
+{ "question": "average attendance, min attendance, max attendance and game count by weather condition", "sql": "SELECT TOP (100) d.weather_condition, COUNT(*) AS games, AVG(d.attendance) AS avg_attendance, MIN(d.attendance) AS min_attendance, MAX(d.attendance) AS max_attendance FROM silver.dim_game_details d WHERE d.attendance IS NOT NULL AND d.weather_condition IS NOT NULL GROUP BY d.weather_condition ORDER BY avg_attendance DESC;" },
+
+{ "question": "game_pk, first_pitch time, game_duration_minutes, attendance, weather_condition for games played in rain or adverse weather", "sql": "SELECT TOP (100) d.game_pk, d.first_pitch, d.game_duration_minutes, d.attendance, d.weather_condition FROM silver.dim_game_details d WHERE d.weather_condition LIKE '%Rain%' OR d.weather_condition LIKE '%Snow%' OR d.weather_condition LIKE '%Drizzle%' ORDER BY d.game_pk;" },
+
+{ "question": "game_pk, first_pitch, attendance, weather_temp, weather_wind, weather_condition game details with all context", "sql": "SELECT TOP (100) d.game_pk, d.first_pitch, d.attendance, d.weather_temp, d.weather_wind, d.weather_condition, d.game_duration_minutes FROM silver.dim_game_details d ORDER BY d.game_pk;" },
+
+{ "question": "data quality check game_pk where home runs scored do not match away pitching runs allowed", "sql": "SELECT TOP (100) d.game_pk, d.home_runs, d.away_pitching_runs_allowed, d.away_runs, d.home_pitching_runs_allowed FROM silver.dim_game_details d WHERE d.home_runs <> d.away_pitching_runs_allowed OR d.away_runs <> d.home_pitching_runs_allowed ORDER BY d.game_pk;" },
+
+{ "question": "game_pk, home and away batting and pitching strikeouts comparison per game", "sql": "SELECT TOP (100) d.game_pk, d.home_strikeouts AS home_batting_strikeouts, d.home_pitching_strikeouts AS home_pitching_strikeouts, d.away_strikeouts AS away_batting_strikeouts, d.away_pitching_strikeouts AS away_pitching_strikeouts FROM silver.dim_game_details d WHERE d.home_strikeouts IS NOT NULL AND d.home_pitching_strikeouts IS NOT NULL ORDER BY d.game_pk;" },
+]
+}
+
+{ "question": "game_pk, winning_pitcher_name, losing_pitcher_name, save_pitcher_name joined with game date and team names", "sql": "SELECT TOP (100) g.game_date, g.home_team_name, g.away_team_name, d.winning_pitcher_name, d.losing_pitcher_name, d.save_pitcher_name, d.attendance, d.game_duration_minutes FROM silver.dim_game_details d INNER JOIN silver.dim_games g ON d.game_pk = g.game_pk ORDER BY g.game_date;" }

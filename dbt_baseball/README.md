@@ -6,7 +6,7 @@ dbt project that transforms raw MLB Stats API data loaded by mlb_load.py into di
 
 ```
 dbt_baseball/
-├── models/          # SQL models (dimensions, facts, staging)
+├── models/          # SQL models (staging, dimensions, facts, gold)
 ├── tests/           # Custom data tests
 ├── macros/          # Reusable Jinja macros
 ├── seeds/           # Static CSV lookup data

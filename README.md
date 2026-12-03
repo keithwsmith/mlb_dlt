@@ -30,6 +30,7 @@ The `dbt_baseball` project contains:
 |------------------|---------|
 | `models/dimensions/` | Dimension tables — games, players, teams, venues, umpires, seasons, etc. |
 | `models/facts/` | Fact tables — pitch-level play events, box scores, stats |
+| `models/gold/` | Gold aggregates — team seasons, game summaries and other reporting tables |
 | `models/staging/` | Lightweight staging models that clean and cast raw source data |
 | `tests/` | Custom singular and generic data tests beyond dbt built-ins |
 | `macros/` | Reusable Jinja macros shared across models |
@@ -47,6 +48,12 @@ The `dbt_baseball` project contains:
 | Folder | Description |
 |--------|-------------|
 | [`mlb-semantic-layer`](mlb-semantic-layer/) | Cube (cube.dev) semantic layer over the MLB data warehouse, with `cube_test_runner.py` to test every cube |
+
+### Natural-Language Questions (AI)
+
+| Folder | Description |
+|--------|-------------|
+| [`mlb_ai`](mlb_ai/) | Natural-language questions over the MLB data warehouse: a FastAPI app (app.py) that turns a question into a Cube query with a local LLM (Ollama, qwen2.5-coder:7b), runs it, and returns the answer with the SQL Server query Cube ran |
 
 ### Environment Settings
 
@@ -116,6 +123,7 @@ mlb_agent.py                     ← post-run review (run_agent(run_id))
       │                                 (tested by cube_test_runner.py)
       ▼
 mlb_app  (FastAPI + React)       ← browses the silver schema in a web UI
+mlb_ai   (FastAPI + Ollama)      ← answers questions in plain English via Cube
 ```
 
 ## Quick Start
@@ -200,13 +208,15 @@ mlb_dlt/
 ├── mlb_agent/                    # Post-run agent called by pipeline.py
 ├── mlb-semantic-layer/           # Cube semantic layer + cube_test_runner.py
 ├── mlb_app/                      # FastAPI + React web app for browsing the warehouse
+├── mlb_ai/                       # Natural-language questions → Cube (app.py, client.py)
 ├── data_quality_tutorial/        # Data Quality Tutorial using DBT (slide deck)
 ├── SQL_ENV/                      # env.example: settings for the Python programs
 ├── dbt_baseball/                 # dbt project
 │   ├── models/
 │   │   ├── staging/              # Staging models
 │   │   ├── dimensions/           # Dimension models + schema tests
-│   │   └── facts/                # Fact models
+│   │   ├── facts/                # Fact models
+│   │   └── gold/                 # Gold aggregate models
 │   ├── tests/                    # Custom data tests
 │   ├── macros/                   # Jinja macros
 │   ├── seeds/                    # Static CSV lookups
