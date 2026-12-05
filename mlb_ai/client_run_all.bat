@@ -1,5 +1,10 @@
-python client.py -f questions.json
-python client.py -f questions2.json
-python client.py -f questions3.json
-python client.py -f questions4.json
-python client.py -f questions5.json
+python client.py -f questions.json --no-cache
+python client.py -f questions2.json --no-cache
+python client.py -f questions3.json --no-cache
+python client.py -f questions4.json --no-cache
+python client.py -f questions5.json --no-cache
+python client.py -f ba.json --no-cache
+python client.py -f failed_questions.json --no-cache
+python client.py -f hitters.json --no-cache
+python client.py -f player_stats_advanced.json --no-cache
+python client.py -f team_questions.json --no-cache

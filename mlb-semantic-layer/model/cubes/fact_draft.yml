@@ -89,7 +89,7 @@ cubes:
         title: "Total Pick Value"
 
       - name: avg_pick_value
-        sql: pick_value
+        sql: "CAST({CUBE}.pick_value AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: "Average Pick Value"
 
@@ -99,23 +99,23 @@ cubes:
         title: "Total Signing Bonus"
 
       - name: avg_signing_bonus
-        sql: signing_bonus
+        sql: "CAST({CUBE}.signing_bonus AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: "Average Signing Bonus"
 
       # ── Semi-additive: avg/min/max only, never sum ───────────────
       - name: avg_pick_number
-        sql: pick_number
+        sql: "CAST({CUBE}.pick_number AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: "Average Pick Number"
 
       - name: avg_round_pick_number
-        sql: round_pick_number
+        sql: "CAST({CUBE}.round_pick_number AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: "Average Round"
 
       - name: avg_rank
-        sql: rank
+        sql: "CAST({CUBE}.rank AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: "Average Rank"
 
@@ -130,7 +130,7 @@ cubes:
         title: "Worst (Highest) Rank"
 
       - name: avg_current_age
-        sql: current_age
+        sql: "CAST({CUBE}.current_age AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: "Average Age at Draft"
 

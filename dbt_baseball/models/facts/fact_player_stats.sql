@@ -30,6 +30,9 @@ WITH source_stats AS (
         stat__caught_stealing AS caught_stealing,
         stat__base_on_balls AS walks,
         stat__strike_outs AS strikeouts,
+        -- GIDP lives only in the hitting__/pitching__ column families
+        -- (stat__ground_into_double_play is always NULL).
+        hitting__stat__ground_into_double_play AS ground_into_double_play,
 		TRY_CAST(stat__avg AS DECIMAL(5,3)) AS batting_average,
 		TRY_CAST(stat__obp AS DECIMAL(5,3)) AS on_base_percentage,
 		TRY_CAST(stat__slg AS DECIMAL(5,3)) AS slugging_percentage,
@@ -49,6 +52,7 @@ WITH source_stats AS (
         stat__innings_pitched AS innings_pitched,
         stat__earned_runs AS earned_runs,
         stat__strike_outs AS strikeouts_pitched,
+        pitching__stat__ground_into_double_play AS pitching_ground_into_double_play,  -- double plays induced
         CAST(NULL AS BIGINT) AS hits_allowed,
         CAST(NULL AS BIGINT) AS runs_allowed,
         CAST(NULL AS BIGINT) AS home_runs_allowed,
@@ -86,6 +90,7 @@ SELECT
     -- Natural key kept alongside the surrogate key, so a stale or missing
     -- player_key can always be traced (and re-resolved) from the fact row.
     ps.player_id,
+    ps.team_id,
 
     -- Common fields
     ps.season,
@@ -105,6 +110,7 @@ SELECT
     ps.caught_stealing,
     ps.walks,
     ps.strikeouts,
+    ps.ground_into_double_play,
     ps.batting_average,
     ps.on_base_percentage,
     ps.slugging_percentage,
@@ -126,6 +132,7 @@ SELECT
     ps.home_runs_allowed,
     ps.walks_allowed,
     ps.strikeouts_pitched,
+    ps.pitching_ground_into_double_play,
     ps.whip,
     
     -- Fielding stats

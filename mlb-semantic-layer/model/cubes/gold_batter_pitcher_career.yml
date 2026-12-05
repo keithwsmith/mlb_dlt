@@ -232,7 +232,7 @@ cubes:
         description: Swings at tracked pitches outside the strike zone.
 
       - name: avg_pitch_velo
-        sql: avg_pitch_velo
+        sql: "CAST({CUBE}.avg_pitch_velo AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: Avg Pitch Velo
         description: Average release speed of the pitches seen (mph). Unweighted average of the row-level values.
@@ -244,7 +244,7 @@ cubes:
         description: Balls in play with exit velocity.
 
       - name: avg_exit_velo
-        sql: avg_exit_velo
+        sql: "CAST({CUBE}.avg_exit_velo AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: Avg Exit Velo
         description: Average exit velocity (mph). Unweighted average of the row-level values.
@@ -256,7 +256,7 @@ cubes:
         description: Hardest-hit ball (mph).
 
       - name: avg_launch_angle
-        sql: avg_launch_angle
+        sql: "CAST({CUBE}.avg_launch_angle AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: Avg Launch Angle
         description: Average launch angle (degrees). Unweighted average of the row-level values.

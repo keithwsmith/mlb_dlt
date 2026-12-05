@@ -100,6 +100,9 @@ LLM_NUM_CTX = _env_int("LLM_NUM_CTX", 8192)
 LLM_NUM_PREDICT = _env_int("LLM_NUM_PREDICT", 700)
 
 MAX_RETRIES = _env_int("MAX_RETRIES", 3)
+LLM_BUDGET_SECONDS = _env_int("LLM_BUDGET_SECONDS", 420)   # total model time per question (< REQUEST_TIMEOUT)
+LLM_UNREACHABLE_BACKOFF_SECONDS = 5
+APP_VERSION = "2026.12.04-review3"   # bump when answers change; client.py keys its cache on it
 CUBE_TIMEOUT_SECONDS = _env_int("CUBE_TIMEOUT_SECONDS", 120)
 CUBE_RESOURCE_RETRY_TIMEOUT_SECONDS = 20     # budget for the one same-query retry
 ROW_LIMIT = _env_int("ROW_LIMIT", 100)        # default limit when the model sets none
@@ -427,6 +430,14 @@ SCHOOL_TYPE_ALIASES = {
     "four-year college": "University/College", "university/college": "University/College",
 }
 
+HAND_MEMBERS = {"pitcher_hand", "batter_side", "bat_side", "pitch_hand"}
+HAND_CODES = {"left": "L", "l": "L", "lefty": "L", "lhp": "L", "lhb": "L", "left-handed": "L", "left handed": "L",
+              "right": "R", "r": "R", "righty": "R", "rhp": "R", "rhb": "R", "right-handed": "R",
+              "right handed": "R", "switch": "S", "s": "S"}
+RUN_STATUS_ALIASES = {"fail": ["error", "fail"], "failed": ["error", "fail"], "failure": ["error", "fail"],
+                      "error": ["error", "fail"], "errored": ["error", "fail"], "ok": ["success"],
+                      "succeeded": ["success"], "passed": ["success", "pass"]}
+
 POSITION_MEMBERS = {"dim_draft.person_primary_position_name", "dim_player_stats.position_name"}
 POSITION_ALIASES = {
     "outfielder": "Outfielder", "outfielders": "Outfielder", "outfield": "Outfield", "of": "Outfielder",
@@ -471,8 +482,11 @@ PLAYER_NAME_ALIASES = {   # plain spelling in questions -> stored spelling
     "ronald acuna": "Ronald Acuña Jr.", "luis garcia": "Luis García",
     "eugenio suarez": "Eugenio Suárez", "jose ramirez": "José Ramírez",
     "teoscar hernandez": "Teoscar Hernández", "yandy diaz": "Yandy Díaz",
-    "adolis garcia": "Adolis García", "jose altuve": "José Altuve",
+    "adolis garcia": "Adolis García",
 }
+# Name filters are sent with every spelling we know (accented, plain, alias): the
+# warehouse is accent-sensitive, and spellings differ between tables ("Jose Altuve"
+# in dim_player_stats, "José Ramírez" elsewhere). contains with several values = OR.
 
 
 def strip_accents(s: str) -> str:
@@ -612,7 +626,8 @@ _topic("team_season", {"gold_team_season": None}, """
 gold_team_season: one row per team per REGULAR season.
 - MEASURES: games, wins, losses, ties, runs_scored, runs_allowed, pythag_wins, home_wins, home_losses, away_wins, away_losses, one_run_wins, one_run_losses, interleague_wins, interleague_losses, day_wins, day_losses, night_wins, night_losses, shutouts_thrown, home_attendance, avg_home_attendance, and computed win_pct (0-1), runs_per_game, runs_allowed_per_game.
 - DIMENSIONS stored per team-season: run_differential, division_rank (1 = first), games_back, pythag_win_pct, luck, league_name, division_name, abbreviation.
-- league_name is "American League" or "National League". division_name is the full name, e.g. "American League East", "National League West". Division winner: division_rank equals "1".""", [
+- league_name is "American League" or "National League". division_name is the full name, e.g. "American League East", "National League West". Division winner: division_rank equals "1"; last place: division_rank equals "5" (five teams per division).
+- Games of a kind = wins + losses: "how many home games" needs home_wins AND home_losses; "most one-run games" needs one_run_wins AND one_run_losses.""", [
     ("Which team had the best run differential in 2025?", {
         "dimensions": ["gold_team_season.team_name", "gold_team_season.run_differential"],
         "filters": [{"member": "gold_team_season.season", "operator": "equals", "values": ["2025"]}],
@@ -646,7 +661,9 @@ gold_game_summary: one row per FINAL game, every game type (regular season and p
 - For games a team played on either side use {"or": [{"member": "gold_game_summary.home_team_name", "operator": "contains", "values": ["Braves"]}, {"member": "gold_game_summary.away_team_name", "operator": "contains", "values": ["Braves"]}]}.
 - run_margin is the absolute run difference; winning_team_name / losing_team_name / winning_pitcher_name / losing_pitcher_name / save_pitcher_name are names.
 - MEASURES: count (games), attendance, total_home_runs and total_away_runs (runs, not home runs), home_hits, away_hits, one_run_game_count, shutout_count, tie_count.
-- game_date is a date: filter with inDateRange; show it by adding it to "dimensions".""", [
+- game_date is a date: filter with inDateRange; show it by adding it to "dimensions".
+- The cube also holds spring training: add game_type "R" for the regular season, ["F","D","L","W"] for the postseason.
+- Shutouts / ties: shutout_count, tie_count. Total attendance: attendance. Runs by home teams: total_home_runs.""", [
     ("What was the score of every Braves game in April 2025?", {
         "dimensions": ["gold_game_summary.game_date", "gold_game_summary.score_line", "gold_game_summary.winning_team_name"],
         "filters": [{"or": [{"member": "gold_game_summary.home_team_name", "operator": "contains", "values": ["Braves"]},
@@ -666,7 +683,8 @@ Batter vs pitcher head-to-head. gold_batter_pitcher_season = one row per batter 
 - Use ONE of the two cubes per query, never both.
 - The BATTER named in the question goes in a batter_name filter; the PITCHER goes in a pitcher_name filter. "Which pitchers ... does <batter> ..." = pitcher_name in dimensions with a batter_name filter; "which batters ... against <pitcher>" = batter_name in dimensions with a pitcher_name filter.
 - "At least N plate appearances" = {"member": "<cube>.plate_appearances", "operator": "gte", "values": ["N"]}.
-- Handedness: batter_side "L"/"R" (the side the batter hit from), pitcher_hand "L"/"R".""", [
+- Handedness: batter_side "L"/"R" (the side the batter hit from), pitcher_hand "L"/"R".
+- Double plays: gidp = times the batter grounded into a double play against that pitcher. "<pitcher> got <batter> to ground into a double play": pitcher_name = the pitcher, batter_name = the batter.""", [
     ("How has Aaron Judge done against Gerrit Cole in his career?", {
         "measures": ["gold_batter_pitcher_career.plate_appearances", "gold_batter_pitcher_career.hits",
                      "gold_batter_pitcher_career.home_runs", "gold_batter_pitcher_career.strikeouts",
@@ -713,7 +731,7 @@ gold_data_quality_summary: one row per dbt model -- latest pipeline run and test
 
 _topic("draft", {"dim_draft": None, "dim_school": ["school_type", "school_name"]}, """
 dim_draft: one row per draft pick. team_name, school_name and the location fields are already on it.
-- Year is dim_draft.person_draft_year (a STRING: "2026"). Round is dim_draft.round_pick_number ("first round" -> equals "1"; "first 5 rounds" -> lte "5"); pick_number is the overall pick.
+- Year is dim_draft.person_draft_year (a STRING: "2026"). pick_number is the overall pick. For a ROUND ("first round" -> "1", "first 5 rounds" -> lte "5") filter round_pick_number; the server moves it to the cube's round column (round_pick_number itself is the pick number within its round).
 - Three location groups, never mix them: school_* = where the SCHOOL is; home_* = where the player is FROM; person_birth_* = birth record ("born in").
 - State format: home_state is the full name ("California"); school_state and person_birth_state_province are two-letter codes ("CA").
 - School type: dim_school.school_type, exactly "High School", "Junior College" or "University/College" (community college = "Junior College"). Only filter it when the question asks about the kind of school.
@@ -814,6 +832,8 @@ dim_team_standings: one row per team per completed game. Use it for team results
 - Division/league: dim_teams.division_name (full name, e.g. "National League West") or opponent_teams.division_name for the opponent's.
 - Series: distinct_series = series played; series_won_count = series won; series_win_pct.
 - "Losing record against" = win_pct lt "0.5"; "winning record" = win_pct gt "0.5" (win_pct is a measure, so it can be filtered). Cube can't compare two measures to each other (no "total_wins < total_losses").
+- Games between two teams: team_name = one team, opponent_team_name = the other (never two team_name filters).
+- Doubleheader games: double_header notEquals "N" ("Y" traditional, "S" split).
 - Runs allowed against an opponent = total_runs_allowed with an opponent filter.""", [
     ("What was the Rangers' record against the Astros in 2025?", {
         "measures": ["dim_team_standings.total_wins", "dim_team_standings.total_losses"],
@@ -837,7 +857,16 @@ dim_team_standings: one row per team per completed game. Use it for team results
 _topic("standings_by_date", {"dim_team_standings_by_date": None}, """
 dim_team_standings_by_date: one row per team per date with the running record AS OF that date.
 - "As of / through / by <date>": the *_season_to_date measures (wins_season_to_date, losses_season_to_date, games_played_season_to_date, win_pct_season_to_date) with game_date filtered lte the date. No game_date dimension needed.
-- total_wins / total_losses / total_games_played are DAILY figures: use them only to add up a date range ("wins in May").""", [
+- total_wins / total_losses / total_games_played are DAILY figures: use them only to add up a date range ("wins in May").
+- Always filter season. "Most recent / latest / as of the most recent date": the *_season_to_date measures with a season filter, dimension game_day, order {"<cube>.game_day": "desc"}, limit 1.
+- order is ALWAYS a map of member -> "asc"/"desc", e.g. {"dim_team_standings_by_date.game_day": "desc"}.""", [
+    ("What is the Dodgers' record to date as of the latest date in 2026?", {
+        "measures": ["dim_team_standings_by_date.wins_season_to_date", "dim_team_standings_by_date.losses_season_to_date",
+                     "dim_team_standings_by_date.win_pct_season_to_date"],
+        "dimensions": ["dim_team_standings_by_date.game_day"],
+        "filters": [{"member": "dim_team_standings_by_date.team_name", "operator": "contains", "values": ["Dodgers"]},
+                    {"member": "dim_team_standings_by_date.season", "operator": "equals", "values": ["2026"]}],
+        "order": {"dim_team_standings_by_date.game_day": "desc"}, "limit": 1}),
     ("What was the Yankees' record as of July 4, 2025?", {
         "measures": ["dim_team_standings_by_date.wins_season_to_date", "dim_team_standings_by_date.losses_season_to_date"],
         "filters": [{"member": "dim_team_standings_by_date.team_name", "operator": "contains", "values": ["Yankees"]},
@@ -936,8 +965,20 @@ R_UMPIRE = _rx(r"\bumpires?\b", r"\bumps?\b", r"\bmissed calls?\b", r"\bbehind t
 R_LEAGUE = _rx(r"\bleague[- ]wide\b", r"\bleague average\b", r"\bmlb[- ]wide\b", r"\bacross (mlb|the league|baseball)\b",
                r"\bfip constant\b", r"\bleague (era|batting average|ops|obp|whip|slugging)\b",
                r"\b(era|batting average|ops) (for|of|across) (the )?(league|mlb)\b")
-R_MATCHUP = _rx(r"\bfaced\b", r"\bmatch-?ups?\b", r"\bhead[- ]to[- ]head\b.*\bpitcher\b", r"\bbatter(s)? (vs\.?|versus|against) pitcher",
-                r"\bcareer (numbers |stats )?(against|vs\.?|versus)\b", r"\boff (of )?(pitcher )?[A-Z]")
+# "faced" alone is NOT a matchup signal: "Which pitcher faced the most batters" is
+# a season pitching stat. It only counts together with a named player (below).
+R_MATCHUP = _rx(r"\bmatch-?ups?\b", r"\bhead[- ]to[- ]head\b.*\bpitcher\b", r"\bbatter(s)? (vs\.?|versus|against) pitcher",
+                r"\bcareer (numbers |stats )?(against|vs\.?|versus)\b", r"\boff (of )?(pitcher )?[A-Z]",
+                r"\bbatter[- ]pitcher\b", r"\bpitcher[- ]batter\b",
+                r"\b(a |one |a single |single )(pitcher|batter|hitter)\b(?! (in|per|for) (a|one|each) (game|season))")
+# A named player + a head-to-head verb: "Cole struck out Devers", "pitches Judge saw
+# from Cole", "which pitcher struck out Judge the most", "when did Trout first face X".
+R_MATCHUP_VERB = _rx(r"\bstr(uck|ike|ikes) out\b", r"\bfaced?\b", r"\bfacing\b", r"\bseen from\b", r"\bsaw from\b",
+                     r"\bwalked\b", r"\bretired\b", r"\ballowed\b.*\bto [A-Z]", r"\bheld [A-Z]",
+                     # "has Kershaw gotten Goldschmidt to ground into a double play", "induced"
+                     r"\b(gotten|got|get|gets|made|induced?|induces)\b [A-Z][a-z]+.*\bto (ground|hit|pop|fly|line|strike)\b",
+                     r"\bground(ed|s)? into (a )?double plays?\b", r"\bgidp\b")
+R_MATCHUP_OTHER_SIDE = _rx(r"\b(which|what|who)\b.*\b(pitchers?|batters?|hitters?)\b", r"\bpitchers?\b.*\bto [A-Z]")
 R_AS_OF = _rx(r"\bas of\b", r"\bseason[- ]to[- ]date\b", r"\bcumulative\b",
               r"\b(by|through|thru) (jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.? \d{1,2}\b",
               r"\bon (jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.? \d{1,2}\b.*\brecord\b",
@@ -947,7 +988,13 @@ R_GAME_LEVEL = _rx(r"\bscore of\b", r"\bfinal score\b", r"\bscores\b", r"\bwinni
                    r"\bgame (duration|length)\b", r"\blongest games?\b", r"\bshortest games?\b", r"\bwalk-?offs?\b",
                    r"\bone-run games?\b(?!.*\brecord\b)", r"\bshutouts?\b(?=.*\bgames?\b)", r"\bworld series games?\b",
                    r"\bplayoff games\b", r"\bpostseason games\b", r"\bopening day\b", r"\bhome-plate umpire\b",
-                   r"\bwhich games?\b", r"\blist (every|all|each) games?\b(?!.*\b[A-Z][a-z]+ [A-Z])")
+                   r"\bwhich games?\b", r"\blist (every|all|each) games?\b(?!.*\b[A-Z][a-z]+ [A-Z])",
+                   # "Which 2025 regular season games had the largest run margin", "which 2026 game had ..."
+                   r"\b(which|what) (\d{4} )?((regular[- ]season|postseason|playoff|world series|spring training) )?games?\b"
+                   r"(?! did\b)",
+                   r"\brun margin\b", r"\bshutouts?\b", r"\bended in a tie\b", r"\btie(d|s)? games?\b",
+                   r"\bgames (were|was) played\b", r"\b(total )?attendance (for|of|at|in) the\b",
+                   r"\bmost combined (hits|runs)\b", r"\b(home|away|visiting|road) teams?\b")
 R_SPLIT = _rx(r"\bagainst (the )?(" + "|".join(re.escape(k) for k in MLB_TEAMS) + r")\b",
               r"\bagainst\b.*\b(opponents?|teams?|division|rivals|lefties|righties)\b", r"\bvs\.? (the )?[A-Z]", r"\bversus\b",
               r"\bhome games?\b", r"\broad games?\b", r"\baway games?\b", r"\bat home\b", r"\bon the road\b",
@@ -961,7 +1008,8 @@ R_SPLIT = _rx(r"\bagainst (the )?(" + "|".join(re.escape(k) for k in MLB_TEAMS) 
               r"\bas (a |the )?(designated hitter|dh|catcher|shortstop|pitcher)\b", r"\bpositions? did\b",
               r"\bbetween (jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)", r"\bseries\b", r"\bdoubleheaders?\b",
               r"\b\d{4}-\d{2}-\d{2}\b", r"\bsince (jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)",
-              r"\bbeat\b", r"\blost to\b", r"\bswept\b", r"\bopponents?\b",
+              r"\bbeat\b", r"\blost to\b", r"\blose to\b", r"\blosses to\b", r"\bbeaten by\b", r"\bswept\b",
+              r"\bopponents?\b",
               r"\bstart[_ ]?(hour|time)s?\b", r"\bmonths?\b", r"\beach other\b")
 R_FIELDING = _rx(r"\bputouts?\b", r"\bassists?\b", r"\bfielding\b", r"\berrors?\b", r"\bchances\b")
 R_PITCHING = _rx(r"\bera\b", r"\bwhip\b", r"\bfip\b", r"\binnings?\b", r"\bsaves?\b", r"\bpitch(er|ers|ing|ed)\b",
@@ -970,7 +1018,8 @@ R_PITCHING = _rx(r"\bera\b", r"\bwhip\b", r"\bfip\b", r"\binnings?\b", r"\bsaves
                  r"\bcsw\b", r"\bspin rate\b", r"\bvelo(city)?\b(?!.*\bexit\b)", r"\bwins?\b.*\bpitcher\b",
                  r"\bstrikeouts? did [A-Z][\w.]+ [A-Z][\w.]+ (record|have|throw|get|strike)",
                  r"\bstrikeouts? did .* record\b", r"\bstruck out the most\b", r"\bno-?hitters?\b", r"\bquality starts?\b",
-                 r"\bstrike (pct|percentage|%|rate)\b", r"\bzone (pct|percentage|%|rate)\b", r"\bfirst[- ]pitch strike")
+                 r"\bstrike (pct|percentage|%|rate)\b", r"\bzone (pct|percentage|%|rate)\b", r"\bfirst[- ]pitch strike",
+                 r"\bhit the most batters\b", r"\bhit batters?\b", r"\bbatters faced\b", r"\bfaced the most batters\b")
 R_BATTING = _rx(r"\bhome runs?\b(?!.*\ballow)", r"\bhomers?\b", r"\bbatting\b", r"\bbatting average\b", r"\bops\b", r"\bobp\b",
                 r"\bon-base\b", r"\bslugging\b", r"\brbis?\b", r"\bruns batted in\b", r"\bhits\b(?!.*\ballow)", r"\bdoubles\b",
                 r"\btriples\b", r"\bstolen bases?\b", r"\bsteals?\b", r"\bat-?bats?\b", r"\bplate appearances\b",
@@ -981,7 +1030,7 @@ R_TEAM_RECORD = _rx(r"\brecord\b", r"\bstandings?\b", r"\bwins\b", r"\blosses\b"
                     r"\bwon\b", r"\blost\b", r"\bdivision (title|winner|winners|leader|rank|champion)", r"\bgames back\b",
                     r"\brun differential\b", r"\bpythag", r"\bruns scored\b", r"\bruns allowed\b", r"\battendance\b",
                     r"\bluck\b", r"\bfinished (first|last|second)\b", r"\bplace\b", r"\bone-run record\b",
-                    r"\bruns did the\b.*\b(allow|score)\b")
+                    r"\bruns did the\b.*\b(allow|score)\b", r"\bshutouts?\b", r"\bties\b")
 R_TEAM_WORD = _rx(r"\bteams?\b", r"\bfranchises?\b", r"\bclubs?\b", r"\bdivision\b", r"\bleague\b")
 R_PLAYER_WORD = _rx(r"\bplayers?\b", r"\bwho\b", r"\bleaders?\b", r"\bleague leader", r"\bqualified\b", r"\bhitters?\b",
                     r"\bbatters?\b", r"\bpitchers?\b", r"\bcatchers?\b", r"\bshortstops?\b", r"\boutfielders?\b")
@@ -990,9 +1039,9 @@ R_HEADCOUNT = _rx(r"\bhow many (distinct |different |unique )?players\b", r"\bpl
 R_TEAM_GOLD_SPLIT = _rx(r"\bat home\b", r"\bhome (games?|record|wins?|losses)\b", r"\bon the road\b",
                         r"\b(road|away) (games?|record|wins?|losses)\b", r"\bday games?\b", r"\bnight games?\b",
                         r"\binterleague\b", r"\bone-run\b")
-R_PEOPLE = _rx(r"\bcoach(es)?\b", r"\bmanagers?\b", r"\bborn\b", r"\bbirth", r"\bdebut", r"\bjersey\b", r"\broster\b",
+R_PEOPLE = _rx(r"\bcoach(es)?\b", r"\bmanagers?\b", r"\bborn\b", r"\bbirth", r"\bdebut", r"\bjersey\b", r"\brosters?\b",
                r"\bminor leagu", r"\baffiliate", r"\btriple-a\b", r"\baaa\b", r"\bdouble-a\b", r"\bprospects?\b",
-               r"\bactive players\b", r"\bdied\b", r"\bdeath\b")
+               r"\bactive (\w+ )?players\b", r"\bdied\b", r"\bdeath\b")
 # A threshold reached inside ONE game ("in a game", "a game with 15 hits",
 # "how many games did the Braves hit more than 5 home runs").
 R_PER_GAME = _rx(r"\bin (a|one|a single) game\b", r"\ba game with\b", r"\bmultiple games\b",
@@ -1015,7 +1064,9 @@ R_POSITION_GROUP = re.compile(r"\b(catchers?|shortstops?|(first|second|third)[- 
                               r"designated hitters?|DHs?)\b", re.IGNORECASE)
 # Counts of rows in the game-level table, and position counts.
 R_PLAYER_GAMES = _rx(r"\bplayer[- ]games?\b", r"\bdistinct positions\b", r"\bmost positions\b",
-                     r"\bpositions? (did|has|have|played)\b")
+                     r"\bpositions? (did|has|have|played)\b",
+                     # "Which position had the highest combined batting average" went to the per-player cube
+                     r"\b(which|what|each|every|by) positions?\b")
 # Team pitching totals that gold_team_season doesn't have (earned runs, outs).
 R_STAFF_STAT = _rx(r"\bearned runs?\b", r"\b(pitching )?outs\b", r"\bpitching staff\b", r"\bstaff\b")
 R_EACH_OTHER = _rx(r"\b(against|versus|vs\.?) each other\b", r"\bagainst one another\b")
@@ -1077,6 +1128,11 @@ def route_question(question: str) -> Route:
                                and re.search(r"\b(pitchers?|batters?|hitters?)\b", q, re.I)) \
             or (persons and R_HANDEDNESS.search(q)):
         return r("matchup", "batter-vs-pitcher matchup (named player + pitchers/batters + against/off)")
+    # "How many times has Cole struck out Devers", "pitches Judge has seen from Cole",
+    # "Which pitcher struck out Judge the most", "When did Trout first face Verlander":
+    # these went to the gold season cubes and filtered last_team_name = 'Rafael Devers'.
+    if persons and not teams and R_MATCHUP_VERB.search(q) and (len(persons) >= 2 or R_MATCHUP_OTHER_SIDE.search(q)):
+        return r("matchup", "batter-vs-pitcher matchup (named player + struck out / faced / allowed to)")
     if (len(persons) >= 2 and re.search(r"\b(against|vs\.?|versus|off)\b", q, re.I)
                                and not teams and not R_SPLIT.search(re.sub(r"\b(against|vs\.?|versus)\b", "", q, flags=re.I))):
         return r("matchup", "batter-vs-pitcher matchup")
@@ -1261,6 +1317,10 @@ class LLMError(RuntimeError):
     pass
 
 
+_UNREACHABLE_RE = re.compile(r"unreachable|connection refused|actively refused|ConnectError|WinError 100(61|65)|"
+                             r"Name or service not known|getaddrinfo", re.IGNORECASE)
+
+
 def call_llm(prompt: str) -> str:
     try:
         resp = httpx.post(
@@ -1397,6 +1457,10 @@ class Context:
     topic: Topic
     question: str
     route: Route
+    # Python steps run on the rows after Cube answers (see apply_post): things one
+    # Cube JSON query can't express, e.g. home_wins + home_losses = home games.
+    post: List[Tuple[str, dict]] = field(default_factory=list)
+    opening_day: Optional[str] = None   # resolved from gold_game_summary before generation
 
     @property
     def cubes(self) -> List[str]:
@@ -1418,6 +1482,9 @@ class Context:
 
 
 def _resolve_member(name: Any, ctx: Context) -> Any:
+    if isinstance(name, dict):   # {"member": "cube.x"} / {"name": ...} written where a name belongs
+        name = next((name[k] for k in ("member", "name", "dimension", "measure", "id")
+                     if isinstance(name.get(k), str)), name)
     if not isinstance(name, str):
         return name
     name = name.strip().strip("`\"'")
@@ -1439,6 +1506,16 @@ def _resolve_member(name: Any, ctx: Context) -> Any:
         return hits[0].name if hits[0].cube == ctx.topic.primary else name
     # e.g. "gold_player_season_batting.hr" -> nothing; leave it for the validator
     return name
+
+
+def _order_direction(o: dict) -> str:
+    """Direction of a sort item written as a dict: desc: true, direction/order/sort/dir: "desc"."""
+    if o.get("desc") is True or str(o.get("desc", "")).lower() == "true":
+        return "desc"
+    for k in ("direction", "order", "sort", "dir"):
+        if str(o.get(k, "")).lower().startswith("desc"):
+            return "desc"
+    return "asc"
 
 
 def _as_list(v) -> list:
@@ -1547,6 +1624,16 @@ def _fix_value_formats(f: dict, ctx: Context) -> None:
     elif member == "mart_pitcher_arsenal.pitch_category" and op in ("equals", "contains"):
         f["values"] = [PITCH_CATEGORIES.get(v.strip().lower(), v) for v in vals]
         f["operator"] = "equals"
+
+    elif short in HAND_MEMBERS and op in ("equals", "notEquals", "contains"):
+        f["values"] = [HAND_CODES.get(v.strip().lower(), v) for v in vals]
+        f["operator"] = "notEquals" if op == "notEquals" else "equals"
+
+    elif short in ("last_run_status", "test_status") and op in ("equals", "contains"):
+        new = []
+        for v in vals:
+            new += RUN_STATUS_ALIASES.get(v.strip().lower(), [v])
+        f["operator"], f["values"] = "equals", list(dict.fromkeys(new))
 
     elif member == "gold_game_summary.game_type":
         low = [v.strip().lower() for v in vals]
@@ -1679,7 +1766,7 @@ def _fix_time_filter(f: dict, notes: List[str]) -> dict:
 PCT_FRACTION_SHORTS = {"win_pct", "win_pct_season_to_date", "series_win_pct", "usage_pct"}
 GAME_ID_SHORTS = ("game_pk", "game_id", "game_key")
 ROLLUP_GROUP_SHORTS = {"player_name", "team_name", "batter_name", "pitcher_name", "person_full_name", "full_name"}
-R_PLURAL_WHICH = re.compile(r"\b(which|what)\s+(\w+\s+)?(players|teams|pitchers|hitters|batters|catchers|umpires|"
+R_PLURAL_WHICH = re.compile(r"\b(which|what)\s+(\w+\s+){0,3}?(players|teams|pitchers|hitters|batters|catchers|umpires|"
                             r"clubs|starters|relievers|shortstops|outfielders|infielders|rookies|games|models|"
                             r"schools|franchises|basemen)\b", re.IGNORECASE)
 
@@ -1764,6 +1851,31 @@ R_VS = _rx(r"\bagainst\b", r"\bvs\.?\b", r"\bversus\b", r"\bfacing\b", r"\boff\b
 # time dimension as null on this deployment, so month-by-month and per-game
 # answers had no usable date. A plain string dimension always comes back.
 DATE_TEXT_DIMS = {"day": "game_day", "month": "game_month"}
+
+
+def text_date_twin(member: str, catalog: "Catalog", granularity: str = "day") -> Optional[str]:
+    """The cube's text (string) version of a time dimension, if it has one.
+    Cube's SQL Server driver returns time dimensions as {"nanosecondsDelta": 0}
+    or null (Cube issue #9488), so a string twin is the only date Cube can
+    return as-is: game_date -> game_day / game_month, first_faced_date ->
+    first_faced_day, and <x> -> <x>_day / <x>_text."""
+    if not isinstance(member, str) or "." not in member:
+        return None
+    cube, short = member.split(".", 1)
+    if granularity == "month":
+        cands = ["game_month" if short == "game_date" else re.sub(r"_date$", "_month", short)]
+    elif granularity in (None, "", "day"):
+        cands = ["game_day" if short == "game_date" else None, re.sub(r"_date$", "_day", short),
+                 f"{short}_day", f"{short}_text", f"{short}_str"]
+    else:
+        return None
+    for c in cands:
+        if not c or c == short:
+            continue
+        mem = catalog.member(f"{cube}.{c}")
+        if mem and mem.kind == "dimension" and mem.type != "time":
+            return mem.name
+    return None
 
 
 def division_mentions(question: str) -> List[Tuple[str, str]]:
@@ -1887,8 +1999,10 @@ def question_repairs(q: dict, ctx: Context, notes: List[str]) -> None:
 
     # 3) Positions ("catchers", "second basemen").
     pos_member = f"{primary}.position_name"
-    if cat.member(pos_member) and not _filters_on(q, "position_name") and pos_member not in q["dimensions"]:
-        wanted = [name for rx, name in POSITION_GROUPS if re.search(rx, question, re.I)]
+    wanted = [name for rx, name in POSITION_GROUPS if re.search(rx, question, re.I)]
+    # also when position_name is a dimension: "catcher versus shortstop" listed all ten positions
+    if cat.member(pos_member) and not _filters_on(q, "position_name") and \
+            (pos_member not in q["dimensions"] or len(wanted) >= 2):
         if wanted:
             q["filters"].append({"member": pos_member, "operator": "equals", "values": wanted})
             notes.append(f"added position_name equals {wanted} (named in the question)")
@@ -1963,7 +2077,13 @@ def use_text_dates(q: dict, ctx: Context, notes: List[str]) -> None:
     keep = []
     for td in q.get("timeDimensions", []):
         g, dim = td.get("granularity"), td.get("dimension", "")
-        text = f"{dim.split('.')[0]}.{DATE_TEXT_DIMS[g]}" if g in DATE_TEXT_DIMS else None
+        text = text_date_twin(dim, ctx.catalog, g) if g in DATE_TEXT_DIMS else None
+        if not text and g == "day" and not td.get("dateRange") and not dim.endswith(".game_date") \
+                and ctx.catalog.is_time(dim):
+            # "when did Trout first face Verlander": a day-granularity time dimension
+            # comes back null from Cube on SQL Server; as a plain dimension the
+            # value can at least be filled from SQL Server (fill_dates_from_sqlserver).
+            text = dim
         if text and ctx.catalog.member(text):
             _add_dimension(q, text, notes, f"text {g} instead of a time dimension")
             rng = _as_list(td.get("dateRange"))
@@ -1971,7 +2091,7 @@ def use_text_dates(q: dict, ctx: Context, notes: List[str]) -> None:
                 q["filters"].append({"member": dim, "operator": "inDateRange", "values": [str(rng[0]), str(rng[1])]})
             if isinstance(q.get("order"), dict) and dim in q["order"]:
                 q["order"] = {(text if k == dim else k): v for k, v in q["order"].items()}
-            if not q.get("order") or text in q["order"]:
+            if text != dim and (not q.get("order") or text in q["order"]):
                 q.setdefault("order", {}).setdefault(text, "asc")
         else:
             keep.append(td)
@@ -2039,6 +2159,758 @@ def threshold_rollup(spec: dict, query: dict, rows: List[dict], question: str
     return out, cols, warns
 
 
+# ----------------------------------------------------------------------------
+# Second pass of repairs (Dec 2026 review of 1,020 answered questions). Each
+# block names the wrong answer it fixes. They run after the query is in its
+# final shape (order normalised, qualified filter added, text dates applied).
+# ----------------------------------------------------------------------------
+
+# Division alignment (2023+). Used where a cube has no division column
+# (dim_team_standings_by_date) and for "same division as the Cubs".
+TEAM_DIVISION = {
+    "Baltimore Orioles": "American League East", "Boston Red Sox": "American League East",
+    "New York Yankees": "American League East", "Tampa Bay Rays": "American League East",
+    "Toronto Blue Jays": "American League East", "Chicago White Sox": "American League Central",
+    "Cleveland Guardians": "American League Central", "Detroit Tigers": "American League Central",
+    "Kansas City Royals": "American League Central", "Minnesota Twins": "American League Central",
+    "Houston Astros": "American League West", "Los Angeles Angels": "American League West",
+    "Athletics": "American League West", "Seattle Mariners": "American League West",
+    "Texas Rangers": "American League West", "Atlanta Braves": "National League East",
+    "Miami Marlins": "National League East", "New York Mets": "National League East",
+    "Philadelphia Phillies": "National League East", "Washington Nationals": "National League East",
+    "Chicago Cubs": "National League Central", "Cincinnati Reds": "National League Central",
+    "Milwaukee Brewers": "National League Central", "Pittsburgh Pirates": "National League Central",
+    "St. Louis Cardinals": "National League Central", "Arizona Diamondbacks": "National League West",
+    "Colorado Rockies": "National League West", "Los Angeles Dodgers": "National League West",
+    "San Diego Padres": "National League West", "San Francisco Giants": "National League West",
+}
+COUNTRIES = ["Dominican Republic", "Venezuela", "Cuba", "Puerto Rico", "Mexico", "Japan", "South Korea", "Korea",
+             "Canada", "Panama", "Colombia", "Curacao", "Curaçao", "Nicaragua", "Australia", "Taiwan", "Aruba",
+             "Bahamas", "Brazil", "Germany", "Netherlands", "Italy", "United States", "USA"]
+
+PLACEHOLDER_MEMBERS = {"member", "cube.member", "dimension", "measure", "", "none", "null"}
+MIN_AT_BATS = 50          # batting-average leaderboards on game rows (a 1-for-1 hitter "led" at 1.000)
+MIN_FIELDING_CHANCES = 50  # fielding-percentage leaderboards (a 3-chance shortstop "led" at 1.000)
+MIN_PITCHING_OUTS = 60     # "fewest allowed" pitching leaderboards (20 innings)
+
+# gold_team_season split columns: "<prefix>_wins" / "<prefix>_losses"
+SPLIT_PREFIXES = [(r"\bhome\b", "home"), (r"\b(road|away)\b", "away"), (r"\bday\b", "day"), (r"\bnight\b", "night"),
+                  (r"\binterleague\b", "interleague"), (r"\bone[- ]run\b|\bdecided by one run\b", "one_run")]
+# AVG over integer columns is integer division on SQL Server ("4" runs per game):
+# recompute from the totals.
+PRECISE_AVERAGES = {"avg_runs_scored": ("total_runs_scored", "count"),
+                    "avg_runs_allowed": ("total_runs_allowed", "count")}
+R_BREAKDOWN_BY_OPPONENT = re.compile(r"\b(each|every|per|by|which|what)\s+(\w+\s+){0,2}(opponents?|teams?|clubs?)\b"
+                                     r"|\b(opponents?|teams?)\s+(did|has|have|had)\b|\bagainst each\b|\bbreak(down| it down)\b",
+                                     re.IGNORECASE)
+R_POSTSEASON_WORD = re.compile(r"\bpost[- ]?season\b|\bplayoffs?\b", re.IGNORECASE)
+
+
+def _next_day(d: str) -> str:
+    return (datetime.strptime(d, "%Y-%m-%d") + timedelta(days=1)).date().isoformat()
+
+
+def _leaf_filters(q: dict) -> List[dict]:
+    return list(iter_filters(q.get("filters", [])))
+
+
+def _member_of(ctx: Context, short: str, cube: Optional[str] = None) -> Optional[str]:
+    cube = cube or ctx.topic.primary
+    return f"{cube}.{short}" if ctx.catalog.member(f"{cube}.{short}") else None
+
+
+def _ensure_measure(q: dict, member: Optional[str]) -> bool:
+    if member and member not in q["measures"]:
+        q["measures"].append(member)
+        return True
+    return bool(member)
+
+
+def _year_of_dates(q: dict, ctx: Context) -> Optional[str]:
+    years = set()
+    for f in _leaf_filters(q):
+        if ctx.catalog.is_time(f.get("member", "")):
+            years |= {v[:4] for v in f.get("values", []) or [] if R_DATE.fullmatch(v)}
+    return years.pop() if len(years) == 1 else None
+
+
+def name_variants(v: str) -> List[str]:
+    out = [v]
+    plain = strip_accents(v)
+    if plain != v:
+        out.append(plain)
+    alias = PLAYER_NAME_ALIASES.get(plain.strip().lower().rstrip(".")) or PLAYER_NAME_ALIASES.get(plain.strip().lower())
+    if alias and alias not in out:
+        out.append(alias)
+    return out
+
+
+def post_repairs(q: dict, ctx: Context, notes: List[str]) -> None:
+    cat, question, topic = ctx.catalog, ctx.question, ctx.topic.name
+    primary = ctx.topic.primary
+    q.setdefault("order", {})
+
+    # --- placeholder members ("member") the model copied from the prompt: the Cubs'
+    # "most recent date on record" question failed 3 times on UNKNOWN_MEMBER 'member'.
+    def keep_leaf(f):
+        return not (isinstance(f, dict) and "member" in f and str(f.get("member", "")).strip().lower()
+                    in PLACEHOLDER_MEMBERS)
+    before = len(q["filters"])
+    q["filters"] = [f for f in q["filters"] if keep_leaf(f)]
+    if len(q["filters"]) != before:
+        notes.append("dropped filter(s) on a placeholder member name")
+
+    # --- identical filters written twice (opponent division filter repeated)
+    seen, uniq = set(), []
+    for f in q["filters"]:
+        key = json.dumps(f, sort_keys=True)
+        if key not in seen:
+            seen.add(key)
+            uniq.append(f)
+    if len(uniq) != len(q["filters"]):
+        notes.append("removed duplicate filters")
+    q["filters"] = uniq
+
+    # --- a team name put in a player-name filter ("New York Yankees' hitters" -> player_name)
+    for f in _leaf_filters(q):
+        m = str(f.get("member", ""))
+        if m.split(".")[-1] in ("player_name", "batter_name", "pitcher_name") and f.get("values") \
+                and all(teams_in(v) and len(v.split()) <= 3 and teams_in(v)[0].lower().endswith(v.strip().lower().split()[-1])
+                        for v in f["values"]):
+            team_member = _member_of(ctx, "team_name", m.split(".")[0])
+            if team_member:
+                f["member"], f["operator"] = team_member, "contains"
+                notes.append(f"{m} -> {team_member} (the value is a team, not a player)")
+
+    # --- the same member filtered twice with different values is an AND that can never
+    # be true ("opponent contains Braves AND opponent contains Mets", "NL AND AL").
+    by_member: Dict[str, List[dict]] = {}
+    for f in q["filters"]:
+        if isinstance(f, dict) and f.get("member") and f.get("operator") in ("equals", "contains"):
+            by_member.setdefault(f["member"], []).append(f)
+    for member, fs in by_member.items():
+        if len(fs) < 2:
+            continue
+        short, cube = member.split(".")[-1], member.split(".")[0]
+        opp = _member_of(ctx, "opponent_team_name", cube)
+        if short == "team_name" and opp and len(ctx.route.teams) >= 2 \
+                and not re.search(r"\bcompare\b|\beach\b|\bboth\b|\bcombined\b", question, re.I) \
+                and not any(f.get("member") == opp for f in _leaf_filters(q)):
+            fs[1]["member"] = opp   # "series between the Yankees and Red Sox": team + opponent
+            notes.append(f"second {member} filter -> {opp} (games between the two teams)")
+            continue
+        values = list(dict.fromkeys(v for f in fs for v in f.get("values", [])))
+        op = "equals" if all(f["operator"] == "equals" for f in fs) else "contains"
+        q["filters"] = [f for f in q["filters"] if f not in fs] + [{"member": member, "operator": op, "values": values}]
+        mem = cat.member(member)
+        if mem and mem.kind == "dimension" and mem.type != "time" and len(values) > 1:
+            _add_dimension(q, member, notes, "values compared")
+        notes.append(f"{len(fs)} AND-ed filters on {member} merged into one (OR) filter")
+
+    # --- names: send every spelling (accented / plain / alias)
+    for f in _leaf_filters(q):
+        if str(f.get("member", "")).endswith(NAME_MEMBER_SUFFIXES) and f.get("operator") in ("contains", "equals"):
+            vals = list(dict.fromkeys(x for v in f.get("values", []) for x in name_variants(v)))
+            if vals != f.get("values"):
+                f["values"], f["operator"] = vals, "contains"
+
+    # --- dates: Cube sends "beforeOrOnDate 2025-07-04" as "<= 2025-07-04T00:00:00", which
+    # drops the day itself if game_date carries a time. Compare with the next day instead.
+    for f in _leaf_filters(q):
+        if not cat.is_time(f.get("member", "")):
+            continue
+        vals = f.get("values") or []
+        if f.get("operator") == "beforeOrOnDate" and len(vals) == 1 and re.fullmatch(r"\d{4}-\d{2}-\d{2}", vals[0]):
+            f["operator"], f["values"] = "beforeDate", [_next_day(vals[0])]
+        elif f.get("operator") == "afterDate" and len(vals) == 1 and re.fullmatch(r"\d{4}-\d{2}-\d{2}", vals[0]):
+            f["operator"], f["values"] = "afterOrOnDate", [_next_day(vals[0])]
+        elif f.get("operator") == "inDateRange" and len(vals) == 2 and vals[0] == vals[1] \
+                and vals[0].endswith("-01-01") and not re.search(r"\b(jan(uary)?\.? 1(st)?|1/1|new year)\b", question, re.I) \
+                and re.search(rf"\b(in|during|for) {vals[0][:4]}\b", question):
+            f["values"] = [vals[0], f"{vals[0][:4]}-12-31"]   # "debuted in 2026" came back as Jan 1 only
+            notes.append(f"{f['member']}: one day {vals[0]} widened to the year the question names")
+
+    # --- Opening Day: the model guessed April 1 (2025's was March 27)
+    if ctx.opening_day:
+        date_member = f"{primary}.game_date"
+        if cat.is_time(date_member):
+            q["filters"] = [f for f in q["filters"] if not (isinstance(f, dict) and f.get("member") == date_member)]
+            q["filters"].append({"member": date_member, "operator": "inDateRange",
+                                 "values": [ctx.opening_day, ctx.opening_day]})
+            notes.append(f"Opening Day = {ctx.opening_day} (first regular-season date with a full slate)")
+
+    # --- a date filter implies its season ("every team's win pct as of July 15, 2025" mixed
+    # every season's running totals; the Tigers "played" 10,435 games by July 13)
+    season_m = _member_of(ctx, "season")
+    if season_m and not _filters_on(q, "season") and topic in ("standings_by_date", "team_games", "player_games"):
+        year = _year_of_dates(q, ctx)
+        if year:
+            q["filters"].append({"member": season_m, "operator": "equals", "values": [year]})
+            notes.append(f"added season {year} (from the date filter)")
+
+    # --- as-of standings: the daily totals summed to a date are wrong across a season break;
+    # the *_season_to_date measures are the running record.
+    if topic == "standings_by_date":
+        as_of = any(f.get("operator") in ("beforeDate", "beforeOrOnDate") for f in _leaf_filters(q))
+        if as_of or re.search(r"\bas of\b|\bthrough\b|\bby\b|\bcumulative\b|\bto[- ]date\b", question, re.I):
+            for daily, running in (("total_wins", "wins_season_to_date"), ("total_losses", "losses_season_to_date"),
+                                   ("total_games_played", "games_played_season_to_date")):
+                old, new = f"{primary}.{daily}", f"{primary}.{running}"
+                if old in query_members(q) and cat.member(new):
+                    _rename_member(q, old, new)
+                    notes.append(f"{daily} -> {running} (running record as of a date)")
+        # this cube has no division column: a division becomes its five teams
+        for full, _role in division_mentions(question):
+            teams = [t for t, d in TEAM_DIVISION.items() if d == full]
+            team_m = _member_of(ctx, "team_name")
+            if team_m and not any(f.get("member") == team_m and len(f.get("values", [])) > 1 for f in _leaf_filters(q)):
+                q["filters"] = [f for f in q["filters"] if not (isinstance(f, dict) and f.get("member") == team_m)]
+                q["filters"].append({"member": team_m, "operator": "equals", "values": teams})
+                _add_dimension(q, team_m, notes, "division teams")
+                notes.append(f"{full} -> its five teams (no division column on {primary})")
+
+    # --- "hitters" asked, pitching stat used: the Marlins hitters' strikeouts came back as
+    # the Marlins pitchers' strikeouts (97).
+    if primary == "dim_player_stats" and re.search(r"\b(hitters?|batters?)\b", question, re.I) \
+            and not re.search(r"\bpitch(er|ers|ing)\b|\bstaff\b|\bfaced\b", question, re.I) \
+            and not R_PITCHER_ACTION.search(question):
+        for pit, bat in (("total_pitching_strikeouts", "total_batting_strikeouts"),
+                         ("total_pitching_walks", "total_batting_walks"),
+                         ("total_pitching_hits_allowed", "total_batting_hits"),
+                         ("total_pitching_home_runs_allowed", "total_batting_home_runs")):
+            old, new = f"{primary}.{pit}", f"{primary}.{bat}"
+            if old in query_members(q) and cat.member(new):
+                _rename_member(q, old, new)
+                notes.append(f"{pit} -> {bat} (the question is about hitters)")
+
+    # --- qualified_players is SUM(is_qualified) used as HAVING = 1: right per player,
+    # always false for a count ("how many qualified hitters" returned 0 rows).
+    qual = _member_of(ctx, "qualified_players")
+    if qual:
+        has_name_dim = any(d.endswith(("player_name", "last_team_name")) for d in q["dimensions"])
+        if not has_name_dim and any(f.get("member") == qual for f in _leaf_filters(q)):
+            q["filters"] = [f for f in q["filters"] if not (isinstance(f, dict) and f.get("member") == qual)]
+            if R_HOW_MANY.search(question):
+                q["measures"] = [qual] + [m for m in q["measures"] if not m.endswith((".count", ".qualified_players"))]
+            notes.append("qualified count: qualified_players measure (SUM of is_qualified) instead of a HAVING filter")
+
+    # --- innings_pitched is text ("99.0" sorts above "210.1"): rank by outs recorded
+    if isinstance(q.get("order"), dict):
+        for m in list(q["order"]):
+            if m.endswith(".innings_pitched"):
+                outs = _member_of(ctx, "outs_recorded", m.split(".")[0])
+                if outs:
+                    _ensure_measure(q, outs)
+                    q["order"] = {(outs if k == m else k): v for k, v in q["order"].items()}
+                    notes.append("ordered by outs_recorded (innings_pitched is stored as text)")
+
+    # --- division_rank "last" = 5 (5-team divisions); the model used 8
+    if re.search(r"\b(last|fifth|bottom)\b.*\bdivision\b|\bdivision\b.*\blast\b", question, re.I):
+        for f in _filters_on(q, "division_rank"):
+            f["operator"], f["values"] = "equals", ["5"]
+
+    # --- "same division as the Cubs": a team filter keeps only the Cubs
+    if re.search(r"\b(same|share[sd]?)\b.*\b(division|league)\b", question, re.I) and ctx.route.teams:
+        team = ctx.route.teams[0]
+        q["filters"] = [f for f in q["filters"] if not (isinstance(f, dict)
+                                                         and str(f.get("member", "")).endswith(".team_name"))]
+        div_m = _member_of(ctx, "division_name")
+        if div_m and team in TEAM_DIVISION and not _filters_on(q, "division_name"):
+            q["filters"].append({"member": div_m, "operator": "equals", "values": [TEAM_DIVISION[team]]})
+        notes.append(f"dropped the {team} team filter (asked for the other teams in its division)")
+
+    # --- "how many distinct teams": count of team-season rows was 1,792
+    if topic == "team_season" and re.search(r"\bhow many (distinct |different |unique )?(teams|franchises|clubs)\b",
+                                            question, re.I) and not R_TEAM_RECORD.search(question):
+        q["measures"], q["dimensions"], q["order"] = [], [f"{primary}.team_name"], {}
+        q["limit"] = MAX_ROW_LIMIT
+        ctx.post.append(("distinct_count", {"key": f"{primary}.team_name", "label": "teams"}))
+        notes.append("distinct teams counted from the team list")
+
+    # --- gold_team_season split games/records: "home games played" was home_wins only (46),
+    # "most games decided by one run" ranked one-run WINS, "highest interleague win pct" ranked wins.
+    if primary == "gold_team_season":
+        asked_games = re.search(r"\bgames\b|\bdecided by\b", question, re.I) and not re.search(r"\bwins?\b|\bwon\b", question, re.I)
+        asked_pct = re.search(r"\bwin(ning)? (pct|percentage|%)|\brecord\b", question, re.I)
+        for rx, prefix in SPLIT_PREFIXES:
+            w, l = f"{primary}.{prefix}_wins", f"{primary}.{prefix}_losses"
+            if not (re.search(rx, question, re.I) and cat.member(w) and cat.member(l)):
+                continue
+            if not (w in q["measures"] or l in q["measures"]):
+                continue
+            if not (asked_games or asked_pct):
+                continue
+            _ensure_measure(q, w)
+            _ensure_measure(q, l)
+            kind = "pct" if asked_pct and re.search(r"\brecord\b|\bwin(ning)? (pct|percentage|%)", question, re.I) \
+                else "games" if asked_games else "pct"
+            ranked = isinstance(q.get("order"), dict) and any(k in (w, l) for k in q["order"])
+            desc = not re.search(r"\b(fewest|lowest|worst|least)\b", question, re.I)
+            cube_m = f"{primary}.{prefix}_{'games' if kind == 'games' else 'win_pct'}"
+            if cat.member(cube_m):
+                # The cube computes it (gold_team_season.interleague_win_pct): rank in SQL so
+                # the SQL Server query returns the same rows as the answer, not all 30 teams.
+                _ensure_measure(q, cube_m)
+                leader = re.search(r"\b(most|highest|best|fewest|lowest|worst|least|top)\b", question, re.I)
+                if ranked or leader:
+                    q["order"] = {cube_m: "desc" if desc else "asc"}
+                    singular = R_WHICH.search(question) and not R_PLURAL_WHICH.search(question)
+                    if singular:
+                        q["limit"] = 1
+                notes.append(f"{prefix} {kind} from the cube measure {cube_m}")
+                continue   # "home record and road record": every split asked for
+            spec = {"wins": w, "losses": l, "kind": kind, "label": f"{prefix}_{'games' if kind == 'games' else 'win_pct'}",
+                    "limit": q.get("limit") if ranked else None,
+                    "desc": not re.search(r"\b(fewest|lowest|worst|least)\b", question, re.I)}
+            if ranked:
+                q["order"], q["limit"] = {}, MAX_ROW_LIMIT
+            ctx.post.append(("split_derive", spec))
+            notes.append(f"{prefix} {kind} computed from {prefix}_wins + {prefix}_losses")
+            break
+
+    # --- AVG of integer columns truncates on SQL Server
+    for m in list(q["measures"]):
+        short = m.split(".")[-1]
+        if short in PRECISE_AVERAGES:
+            tot, cnt = (f"{m.split('.')[0]}.{x}" for x in PRECISE_AVERAGES[short])
+            if cat.member(tot) and cat.member(cnt):
+                _ensure_measure(q, tot)
+                _ensure_measure(q, cnt)
+                ctx.post.append(("precise_avg", {"avg": m, "total": tot, "count": cnt}))
+                notes.append(f"{short} recomputed as {tot.split('.')[-1]} / games (AVG of an int column truncates)")
+
+    # --- doubleheaders: double_header is "Y" (traditional) or "S" (split); count is games, 2 per doubleheader
+    for f in _filters_on(q, "double_header"):
+        if f.get("operator") == "equals" and f.get("values") in (["Y"], ["y"], ["1"], ["true"]):
+            f["operator"], f["values"] = "notEquals", ["N"]
+            notes.append("double_header equals Y -> notEquals N (split doubleheaders are 'S')")
+    if _filters_on(q, "double_header") and re.search(r"\bhow many doubleheaders\b|\bdoubleheader dates\b|\bmost doubleheaders\b",
+                                                     question, re.I):
+        cnt = next((m for m in q["measures"] if m.endswith(".count")), None)
+        if cnt:
+            ctx.post.append(("halve", {"key": cnt, "label": "doubleheaders"}))
+    elif re.search(r"\bdoubleheaders?\b", question, re.I) and primary == "dim_team_standings":
+        dh = _member_of(ctx, "double_header")
+        if dh and not _filters_on(q, "double_header"):
+            q["filters"].append({"member": dh, "operator": "notEquals", "values": ["N"]})
+            cnt = _member_of(ctx, "count")
+            if cnt:
+                q["measures"] = [cnt] + [m for m in q["measures"] if m != cnt]
+                ctx.post.append(("halve", {"key": cnt, "label": "doubleheaders"}))
+            notes.append("added double_header notEquals N (doubleheader games)")
+
+    # --- gold_game_summary holds spring training (440 games in 2026) and the postseason:
+    # pick the game types the question means.
+    if primary == "gold_game_summary" and not _filters_on(q, "game_type") and not _filters_on(q, "game_type_desc"):
+        gt = _member_of(ctx, "game_type")
+        if gt:
+            if re.search(r"\bworld series\b", question, re.I):
+                codes = ["W"]
+            elif re.search(r"\b(championship series|lcs|alcs|nlcs)\b", question, re.I):
+                codes = ["L"]
+            elif re.search(r"\bdivision series\b|\balds\b|\bnlds\b", question, re.I):
+                codes = ["D"]
+            elif re.search(r"\bwild[- ]card\b", question, re.I):
+                codes = ["F"]
+            elif R_POSTSEASON_WORD.search(question):
+                codes = list(POSTSEASON_GAME_TYPES)
+            elif re.search(r"\bspring training\b", question, re.I):
+                codes = ["S"]
+            else:
+                codes = ["R"]
+            q["filters"].append({"member": gt, "operator": "equals", "values": codes})
+            notes.append(f"added game_type {codes} (gold_game_summary also holds spring training and postseason)")
+
+    # --- "which games had the most combined hits/runs": per-game sum of both sides
+    m_comb = re.search(r"\bmost combined (hits|runs)\b|\bcombined (hits|runs)\b", question, re.I)
+    if primary == "gold_game_summary" and m_comb:
+        stat = (m_comb.group(1) or m_comb.group(2)).lower()
+        pair = ("home_hits", "away_hits") if stat == "hits" else ("total_home_runs", "total_away_runs")
+        a, b = (_member_of(ctx, s) for s in pair)
+        comb = _member_of(ctx, f"combined_{stat}")
+        if a and b and comb:
+            # the cube adds the two sides (gold_game_summary.combined_hits): sort in SQL so the
+            # SQL Server query lists the games with the most combined hits first.
+            q["measures"] = [a, b, comb]
+            for d in ("game_day", "score_line"):
+                dm = _member_of(ctx, d)
+                if dm:
+                    _add_dimension(q, dm, notes, "one row per game")
+            q["order"] = {comb: "desc"}
+            q["limit"] = q.get("limit") if q.get("limit") and q["limit"] < ROW_LIMIT else 10
+            notes.append(f"combined {stat} per game ranked by {comb}")
+        elif a and b:
+            q["measures"] = [a, b]
+            for d in ("game_day", "score_line"):
+                dm = _member_of(ctx, d)
+                if dm:
+                    _add_dimension(q, dm, notes, "one row per game")
+            want = q.get("limit") if q.get("limit") and q["limit"] < ROW_LIMIT else 10
+            q["order"], q["limit"] = {}, MAX_ROW_LIMIT
+            ctx.post.append(("combined", {"a": a, "b": b, "label": f"combined_{stat}", "limit": want}))
+            notes.append(f"combined {stat} per game = {pair[0]} + {pair[1]}")
+
+    # --- unrequested opponent breakdown: "Blue Jays' win pct against AL East opponents"
+    # came back as 4 rows, "Padres' record in series openers" as 29.
+    opp_m = f"{primary}.opponent_team_name"
+    if opp_m in q["dimensions"] and not R_BREAKDOWN_BY_OPPONENT.search(question) \
+            and not re.search(r"\b(list|every|each|all)\b.*\bgames?\b|\bper game\b", question, re.I):
+        multi = any(f.get("member") == opp_m and len(f.get("values", [])) > 1 for f in _leaf_filters(q))
+        if not multi and len(ctx.route.teams) < 3:
+            q["dimensions"].remove(opp_m)
+            if isinstance(q.get("order"), dict):
+                q["order"].pop(opp_m, None)
+            notes.append("removed opponent_team_name from dimensions (one total asked, not one row per opponent)")
+
+    # --- leaderboard on a name with no stat ("losing pitcher in the most games" sorted
+    # names Z-A); NULL names (no decision) won "winning pitcher in the most games".
+    name_dims = [d for d in q["dimensions"] if d.endswith(NAME_MEMBER_SUFFIXES + ("team_name",))]
+    leader = re.search(r"\b(led|leads?|leaders?|fewest|best|worst|highest|lowest)\b|\bmost\b(?! recent)", question, re.I)
+    if name_dims and leader:
+        order_keys = list((q.get("order") or {}).keys())
+        if not q["measures"] and _member_of(ctx, "count") and all(k in name_dims for k in order_keys):
+            cnt = _member_of(ctx, "count")
+            q["measures"] = [cnt]
+            q["order"] = {cnt: "asc" if re.search(r"\b(fewest|least)\b", question, re.I) else "desc"}
+            notes.append("ranked by count (the question ranks names by number of games)")
+        if q.get("order") and any(cat.member(m) and cat.member(m).kind == "measure" for m in q["order"]):
+            # pitcher-of-record names are NULL for games without a decision / save
+            for d in [d for d in name_dims if d.split(".")[-1].startswith(("winning_", "losing_", "save_"))]:
+                if not _filters_on(q, d.split(".")[-1]):
+                    q["filters"].append({"member": d, "operator": "set"})
+
+    # --- minimum samples on game-row leaderboards
+    if primary == "dim_player_stats" and isinstance(q.get("order"), dict) \
+            and not any(str(f.get("member", "")).endswith("player_name") for f in _leaf_filters(q)) \
+            and any(d.endswith("player_name") for d in q["dimensions"]) \
+            and not re.search(r"\bat least\b|\bminimum\b|\bmin\.?\b", question, re.I):
+        for m, direction in list(q["order"].items()):
+            short = m.split(".")[-1]
+            guard = None
+            if short == "total_batting_avg":
+                guard = (f"{primary}.total_batting_at_bats", MIN_AT_BATS, "at-bats")
+            elif short == "total_fielding_pct":
+                guard = (f"{primary}.total_fielding_chances", MIN_FIELDING_CHANCES, "fielding chances")
+            elif short.startswith("total_pitching_") and direction == "asc":
+                guard = (f"{primary}.total_pitching_outs_recorded", MIN_PITCHING_OUTS, "outs recorded")
+            if guard and cat.member(guard[0]) and not any(f.get("member") == guard[0] for f in _leaf_filters(q)):
+                q["filters"].append({"member": guard[0], "operator": "gte", "values": [str(guard[1])]})
+                _ensure_measure(q, guard[0])
+                notes.append(f"warn: minimum of {guard[1]} {guard[2]} applied to the leaderboard")
+
+    # --- ascending sort: SQL Server puts NULLs first ("lowest batting average" listed
+    # three pitchers with no average). Keep rows that have the stat.
+    if isinstance(q.get("order"), dict):
+        for m, direction in q["order"].items():
+            mem = cat.member(m)
+            if direction == "asc" and mem and mem.kind == "measure" \
+                    and not any(f.get("member") == m and f.get("operator") == "set" for f in _leaf_filters(q)):
+                q["filters"].append({"member": m, "operator": "set"})
+
+    # --- month / per-game lists in date order (Cube's default order is the first measure desc)
+    text_dates = [d for d in q["dimensions"] if d.endswith((".game_month", ".game_day"))]
+    if text_dates:
+        chrono = re.search(r"\bmonth[- ]by[- ]month\b|\bby month\b|\beach month\b|\bevery game\b|\beach game\b"
+                           r"|\bfor every\b|\blist\b|\bscores?\b|\bdaily\b|\bevery date\b", question, re.I)
+        ranking = re.search(r"\bwhich (month|day|date|game)\b|\bmost\b|\bbest\b|\bhighest\b|\blowest\b|\bfewest\b",
+                            question, re.I)
+        if not q.get("order") or (chrono and not ranking):
+            q["order"] = {text_dates[0]: "asc", **{k: v for k, v in (q.get("order") or {}).items() if k != text_dates[0]}}
+
+    # --- standings "as of the most recent date": one row, the latest day
+    if topic == "standings_by_date" and re.search(r"\b(most recent|latest|last)\b.{0,30}\b(date|day|game)\b|\bto date\b.{0,40}\b(most recent|latest)\b",
+                                               question, re.I):
+        day = next((d for d in q["dimensions"] if d.endswith(".game_day")), None)
+        teams_named = [f for f in _leaf_filters(q) if f.get("member", "").endswith(".team_name")]
+        if day and (not q.get("order") or (q.get("order") or {}).get(day) == "desc"):
+            q["order"] = {day: "desc"}
+            if teams_named:   # one team: its latest day only
+                q["limit"] = 1
+            notes.append("most recent date: latest game_day first")
+
+    # --- dates of a matchup: "most recent time Ohtani faced Darvish", "first faced"
+    for d in list(q["dimensions"]):
+        is_date = cat.is_time(d) or (d.endswith("_day") and not d.endswith(".game_day")
+                                     and cat.is_time(re.sub(r"_day$", "_date", d)))
+        if is_date and re.search(r"\b(most recent|last time|latest|first|earliest)\b", question, re.I) \
+                and not q.get("order"):
+            q["order"] = {d: "asc" if re.search(r"\b(first|earliest)\b", question, re.I) else "desc"}
+            q["limit"] = 1
+
+    if topic == "matchup":
+        _matchup_repairs(q, ctx, notes)
+    if topic == "draft":
+        _draft_repairs(q, ctx, notes)
+    if topic == "people":
+        _people_repairs(q, ctx, notes)
+    if topic == "awards":
+        for f in _leaf_filters(q):
+            if str(f.get("member", "")).endswith("team_id") and any(teams_in(v) for v in f.get("values", [])):
+                tm = _member_of(ctx, "team_name", f["member"].split(".")[0])
+                if tm:
+                    f["member"], f["operator"] = tm, "contains"
+                    notes.append("team_id filter with a team name -> team_name")
+
+
+def _matchup_repairs(q: dict, ctx: Context, notes: List[str]) -> None:
+    cat, question = ctx.catalog, ctx.question
+    season_cube, career_cube = "gold_batter_pitcher_season", "gold_batter_pitcher_career"
+    used = {m.split(".")[0] for m in query_members(q)}
+    # both cubes in one query fail NO_JOIN_PATH: use the season cube when seasons matter
+    if season_cube in used and career_cube in used:
+        target = season_cube if (re.search(r"\bseasons?\b|\b(18|19|20)\d{2}\b", question, re.I)
+                                 or any(m.startswith(season_cube + ".") and m.endswith(".season")
+                                        for m in query_members(q))) else career_cube
+        other = career_cube if target == season_cube else season_cube
+        for m in list(query_members(q)):
+            if m.startswith(other + "."):
+                new = f"{target}.{m.split('.', 1)[1]}"
+                if cat.member(new):
+                    _rename_member(q, m, new)
+        notes.append(f"one matchup cube per query: everything on {target}")
+    cube = next((c for c in (season_cube, career_cube) if any(m.startswith(c + ".") for m in query_members(q))), None)
+    if not cube:
+        return
+    batter, pitcher = f"{cube}.batter_name", f"{cube}.pitcher_name"
+    side, hand = f"{cube}.batter_side", f"{cube}.pitcher_hand"
+
+    # "left-handed pitchers" -> pitcher_hand; "left-handed batters" -> batter_side
+    wanted = {}
+    for m in re.finditer(r"\b(left|right)[- ]handed (pitchers?|batters?|hitters?)\b|\b(lefties|righties)\b", question, re.I):
+        code = "L" if (m.group(1) or m.group(3) or "").lower().startswith("left") else "R"
+        member = hand if (m.group(2) or "").lower().startswith("pitcher") else side
+        if m.group(3):   # "lefties": the other side of the named player
+            names = [f.get("values", []) for f in _leaf_filters(q) if f.get("member") == pitcher]
+            member = side if names else hand
+        wanted[member] = code
+    if wanted:
+        q["filters"] = [f for f in q["filters"] if not (isinstance(f, dict) and f.get("member") in (side, hand)
+                                                        and f.get("member") not in wanted and not f.get("or"))]
+        for member, code in wanted.items():
+            if not cat.member(member):
+                continue
+            fs = [f for f in _leaf_filters(q) if f.get("member") == member]
+            if fs:
+                for f in fs:
+                    f["operator"], f["values"] = "equals", [code]
+            else:
+                q["filters"].append({"member": member, "operator": "equals", "values": [code]})
+        # the named player is on the other side of the handedness phrase
+        persons = [strip_accents(p).lower() for p in ctx.route.persons]
+        def named(f):
+            return any(strip_accents(v).lower() in persons or any(p in strip_accents(v).lower() for p in persons)
+                       for v in f.get("values", []))
+        if side in wanted and not any(f.get("member") == pitcher for f in _leaf_filters(q)):
+            for f in _leaf_filters(q):
+                if f.get("member") == batter and named(f):
+                    f["member"] = pitcher
+                    notes.append("named player moved to pitcher_name (the question is about batters facing him)")
+        if hand in wanted and not any(f.get("member") == batter for f in _leaf_filters(q)):
+            for f in _leaf_filters(q):
+                if f.get("member") == pitcher and named(f):
+                    f["member"] = batter
+                    notes.append("named player moved to batter_name (the question is about pitchers facing him)")
+        q["dimensions"] = [d for d in q["dimensions"] if d not in (side, hand) or
+                           len(set(wanted.values())) > 1 or d not in wanted]
+
+    # "off a single pitcher", "batter-pitcher pairs", "matchups": one row per PAIR
+    if re.search(r"\b(a |one |a single |single )(pitcher|batter|hitter)\b|\bpairs?\b|\bmatch-?ups?\b"
+                 r"|\bbatter[- ]pitcher\b|\bpitcher[- ]batter\b", question, re.I):
+        for d in (batter, pitcher):
+            if cat.member(d) and d not in q["dimensions"] and not any(f.get("member") == d for f in _leaf_filters(q)):
+                _add_dimension(q, d, notes, "one row per batter-pitcher pair")
+
+    # "in the most different seasons": count of season rows per pair
+    if re.search(r"\b(most|how many) (different |distinct )?seasons\b", question, re.I) and cube == season_cube:
+        cnt = f"{cube}.count"
+        if cat.member(cnt):
+            q["measures"] = [cnt] + [m for m in q["measures"] if m != cnt]
+            if R_LEADER.search(question):
+                q["order"] = {cnt: "desc"}
+
+
+def _draft_round_member(cat: Catalog) -> Optional[Member]:
+    info = cat.cubes.get("dim_draft")
+    if not info:
+        return None
+    for short in ("pick_round", "round", "draft_round", "round_number", "pick_round_number"):
+        if info.member(short):
+            return info.member(short)
+    return None
+
+
+def _draft_repairs(q: dict, ctx: Context, notes: List[str]) -> None:
+    cat, question = ctx.catalog, ctx.question
+    rpn = "dim_draft.round_pick_number"
+    # round_pick_number is the pick WITHIN a round (1 = first pick of every round):
+    # "first round of 2026" returned one pick per round, "first 3 rounds" pick 316.
+    if re.search(r"\brounds?\b", question, re.I) and not re.search(r"\b(within|in) (the|its|their) round\b|"
+                                                                    r"\bpick (number )?(in|of) the round\b", question, re.I):
+        rm = _draft_round_member(cat)
+        if rm:
+            for f in _leaf_filters(q):
+                if f.get("member") == rpn:
+                    f["member"] = rm.name
+                    if rm.type == "string" and f.get("operator") in ("lt", "lte", "gt", "gte"):
+                        n = int(float(f["values"][0]))
+                        rng = {"lt": range(1, n), "lte": range(1, n + 1), "gt": range(n + 1, 41),
+                               "gte": range(n, 41)}[f["operator"]]
+                        f["operator"], f["values"] = "equals", [str(i) for i in rng]
+            q["dimensions"] = [rm.name if d == rpn else d for d in q["dimensions"]]
+            if isinstance(q.get("order"), dict):
+                q["order"] = {(rm.name if k == rpn else k): v for k, v in q["order"].items()}
+            if rpn in query_members(q):
+                pass
+            notes.append(f"round filter moved from round_pick_number (pick within a round) to {rm.name}")
+        elif rpn in query_members(q):
+            notes.append("warn: dim_draft has no round column in the catalog; round_pick_number is the pick "
+                         "number WITHIN a round, so this answer is not filtered by round")
+    # where the SCHOOL is vs where the player was born
+    school_ctx = re.search(r"\b(schools?|colleges?|universit(y|ies)|high schools?|juco|community colleges?|"
+                           r"junior colleges?)\b", question, re.I)
+    if school_ctx and not re.search(r"\bborn\b|\bbirth\b|\bhometown\b|\bfrom\b(?!.*\b(schools?|colleges?)\b)", question, re.I):
+        for f in _leaf_filters(q):
+            if f.get("member") in ("dim_draft.person_birth_state_province", "dim_draft.home_state") \
+                    and cat.member("dim_draft.school_state"):
+                f["member"] = "dim_draft.school_state"
+                f["values"] = [US_STATE_ABBR.get(v.strip().lower(), v) for v in f.get("values", [])]
+                notes.append("state filter moved to school_state (the question is about where the school is)")
+    # "colleges in Texas": no high schools
+    if re.search(r"\bcolleges?\b|\buniversit(y|ies)\b", question, re.I) \
+            and not re.search(r"\bhigh schools?\b|\bjunior\b|\bcommunity\b|\bjuco\b|\b4-year\b|\bfour-year\b", question, re.I) \
+            and not _filters_on(q, "school_type") and cat.member("dim_school.school_type"):
+        q["filters"].append({"member": "dim_school.school_type", "operator": "equals",
+                             "values": ["University/College", "Junior College"]})
+        notes.append("colleges = University/College or Junior College (no high schools)")
+    # school_class is the player's class year, not "4-year college"
+    if not re.search(r"\bclass\b|\bfreshm|\bsophomore|\bjunior year\b|\bsenior\b", question, re.I):
+        before = len(q["filters"])
+        q["filters"] = [f for f in q["filters"] if not (isinstance(f, dict) and f.get("member") == "dim_draft.school_class")]
+        if len(q["filters"]) != before:
+            notes.append("dropped school_class filter (not asked)")
+    # "drafted by both the Mets and Yankees": players whose picks include every team
+    team_vals = [f for f in _leaf_filters(q) if f.get("member") == "dim_draft.team_name" and len(f.get("values", [])) >= 2]
+    if team_vals and re.search(r"\bboth\b", question, re.I) and "dim_draft.person_full_name" in q["dimensions"]:
+        _add_dimension(q, "dim_draft.team_name", notes, "teams per player")
+        ctx.post.append(("intersect", {"key": "dim_draft.person_full_name", "group": "dim_draft.team_name",
+                                       "need": len(team_vals[0]["values"]), "limit": q.get("limit")}))
+        q["limit"] = MAX_ROW_LIMIT
+    # "highest pick from each junior college": first row per school
+    m = re.search(r"\b(highest|top|first|best|earliest)\b.*\b(from|for|by|of) each (school|college|team|junior college)\b",
+                  question, re.I)
+    if m and q.get("order"):
+        group = "dim_draft.school_name" if "team" not in m.group(3).lower() else "dim_draft.team_name"
+        if cat.member(group):
+            _add_dimension(q, group, notes, "one pick per group")
+            ctx.post.append(("top_per_group", {"group": group}))
+            q["limit"] = MAX_ROW_LIMIT
+            notes.append(f"first row per {group.split('.')[-1]} kept in Python")
+
+
+def _people_repairs(q: dict, ctx: Context, notes: List[str]) -> None:
+    question = ctx.question
+    # "coaches and managers" means either role; AND-ing the flags counted only people who were both
+    flags = [f for f in q["filters"] if isinstance(f, dict) and str(f.get("member", "")).split(".")[-1]
+             in ("is_coach", "is_manager")]
+    if len(flags) == 2 and not re.search(r"\bboth\b", question, re.I):
+        q["filters"] = [f for f in q["filters"] if f not in flags] + [{"or": flags}]
+        notes.append("coach/manager flags OR-ed (either role)")
+    # a country filter with a code the model made up ("21")
+    for f in _leaf_filters(q):
+        if str(f.get("member", "")).endswith("country") and any(re.fullmatch(r"\d+", v) for v in f.get("values", [])):
+            c = next((c for c in COUNTRIES if re.search(rf"\b{re.escape(c)}\b", question, re.I)), None)
+            if c:
+                f["values"] = [c]
+                notes.append(f"country value -> '{c}' (from the question)")
+
+
+# ----------------------------------------------------------------------------
+# Python steps after Cube answers
+# ----------------------------------------------------------------------------
+
+def _num(v) -> Optional[float]:
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def apply_post(ctx: Context, rows: List[dict], columns: List[dict]) -> Tuple[List[dict], List[dict], List[str]]:
+    warns: List[str] = []
+    for kind, spec in ctx.post:
+        if kind == "split_derive":
+            for r in rows:
+                w, l = _num(r.get(spec["wins"])) or 0, _num(r.get(spec["losses"])) or 0
+                r[spec["label"]] = int(w + l) if spec["kind"] == "games" else (round(w / (w + l), 3) if w + l else None)
+            if spec.get("limit"):
+                rows.sort(key=lambda r: (r.get(spec["label"]) is None, (r.get(spec["label"]) or 0) * (-1 if spec["desc"] else 1)))
+                rows = rows[:spec["limit"]]
+            columns = columns + [{"key": spec["label"], "title": spec["label"].replace("_", " "), "kind": "measure",
+                                  "format": "percent" if spec["kind"] == "pct" else ""}]
+        elif kind == "precise_avg":
+            for r in rows:
+                t, c = _num(r.get(spec["total"])), _num(r.get(spec["count"]))
+                if t is not None and c:
+                    r[spec["avg"]] = round(t / c, 3)
+        elif kind == "halve":
+            for r in rows:
+                v = _num(r.get(spec["key"]))
+                if v is not None:
+                    r[spec["label"]] = int(v // 2)
+            columns = columns + [{"key": spec["label"], "title": spec["label"], "kind": "measure", "format": ""}]
+            warns.append("count is games played in doubleheaders; doubleheaders = games / 2")
+        elif kind == "distinct_count":
+            n = len({r.get(spec["key"]) for r in rows if r.get(spec["key"])})
+            rows = [{spec["label"]: n}]
+            columns = [{"key": spec["label"], "title": spec["label"], "kind": "measure", "format": ""}]
+        elif kind == "combined":
+            for r in rows:
+                r[spec["label"]] = (_num(r.get(spec["a"])) or 0) + (_num(r.get(spec["b"])) or 0)
+            rows.sort(key=lambda r: -r[spec["label"]])
+            rows = rows[:spec["limit"]]
+            columns = columns + [{"key": spec["label"], "title": spec["label"].replace("_", " "), "kind": "measure",
+                                  "format": ""}]
+        elif kind == "intersect":
+            teams: Dict[Any, set] = {}
+            for r in rows:
+                teams.setdefault(r.get(spec["key"]), set()).add(r.get(spec["group"]))
+            keep = {k for k, t in teams.items() if len(t) >= spec["need"]}
+            rows = [r for r in rows if r.get(spec["key"]) in keep]
+            if spec.get("limit"):
+                rows = rows[:spec["limit"]]
+        elif kind == "top_per_group":
+            seen, out = set(), []
+            for r in rows:
+                g = r.get(spec["group"])
+                if g not in seen:
+                    seen.add(g)
+                    out.append(r)
+            rows = out
+    return rows, columns, warns
+
+
+def resolve_opening_day(question: str, executor: Callable[[dict], dict]) -> Optional[str]:
+    """First regular-season date with a full slate (>= 5 games), so a two-game
+    overseas series (Tokyo, Seoul) is not taken for Opening Day."""
+    if not re.search(r"\bopening day\b", question, re.I):
+        return None
+    year = R_YEAR.search(question)
+    if not year:
+        return None
+    query = {"measures": ["gold_game_summary.count"], "dimensions": ["gold_game_summary.game_day"],
+             "filters": [{"member": "gold_game_summary.season", "operator": "equals", "values": [year.group(0)]},
+                         {"member": "gold_game_summary.game_type", "operator": "equals", "values": ["R"]}],
+             "order": {"gold_game_summary.game_day": "asc"}, "limit": 15}
+    try:
+        data = executor(query).get("data", []) or []
+    except Exception as e:   # best effort: without it the model's own date is used
+        logger.warning(f"Opening Day lookup failed: {e}")
+        return None
+    days = [(r.get("gold_game_summary.game_day"), _num(r.get("gold_game_summary.count")) or 0) for r in data]
+    full = [d for d, n in days if d and n >= 5]
+    return (full or [d for d, _ in days if d] or [None])[0]
+
+
 def repair_query(query: Any, ctx: Context) -> Tuple[dict, List[str]]:
     notes: List[str] = []
     if not isinstance(query, dict):
@@ -2099,14 +2971,28 @@ def repair_query(query: Any, ctx: Context) -> Tuple[dict, List[str]]:
                 if len(rng) == 2:
                     q["filters"].append({"member": td["dimension"], "operator": "inDateRange",
                                          "values": [str(rng[0]), str(rng[1])]})
+            elif wants_breakdown and ctx.catalog.is_time(td["dimension"]) \
+                    and td["dimension"] not in q["dimensions"]:
+                # no granularity and no range: Cube returns no column at all, so
+                # "when did ..." lost its date. Show the date as a dimension.
+                q["dimensions"].append(td["dimension"])
+                notes.append(f"moved {td['dimension']} to dimensions (date asked for)")
             continue
         tds.append(td)
-    # a date shown as a plain dimension: request it at day granularity
+    # a date shown as a plain dimension: use the cube's text date (game_day) when it
+    # has one; otherwise keep the raw date in "dimensions". As a day-granularity
+    # timeDimension it came back null on this deployment ("most recent time Ohtani
+    # faced Darvish", "when did each gold model last run" showed empty dates).
     for d in list(q["dimensions"]):
         if ctx.catalog.is_time(d):
-            q["dimensions"].remove(d)
-            if not any(td.get("dimension") == d for td in tds):
-                tds.append({"dimension": d, "granularity": "day"})
+            text = text_date_twin(d, ctx.catalog)
+            if text and text in q["dimensions"]:
+                q["dimensions"].remove(d)
+            elif text:
+                q["dimensions"][q["dimensions"].index(d)] = text
+                notes.append(f"{d} shown as its text twin {text} (Cube can't return dates from SQL Server)")
+                if isinstance(q.get("order"), dict) and d in q["order"]:
+                    q["order"] = {(text if k == d else k): v for k, v in q["order"].items()}
     q["timeDimensions"] = tds
     question_repairs(q, ctx, notes)
     if ctx.per_game:
@@ -2117,17 +3003,18 @@ def repair_query(query: Any, ctx: Context) -> Tuple[dict, List[str]]:
     norm_order: Dict[str, str] = {}
     if isinstance(order, dict):
         items = list(order.items())
-        if set(order) <= {"id", "member", "desc", "direction"}:
-            items = [(order.get("id") or order.get("member"),
-                      "desc" if order.get("desc") or str(order.get("direction", "")).lower() == "desc" else "asc")]
+        if isinstance(order.get("id") or order.get("member"), str):
+            # {"member": "cube.x", "order"/"sort"/"direction": "desc", ...}: one sort item.
+            # Only {member, direction} was handled; {"member": ..., "order": "desc"} made the
+            # validator look for a member named 'member' ("Cubs' win percentage ... most recent").
+            items = [(order.get("id") or order.get("member"), _order_direction(order))]
     elif isinstance(order, list):
         items = []
         for o in order:
             if isinstance(o, (list, tuple)) and o:
                 items.append((o[0], o[1] if len(o) > 1 else "desc"))
             elif isinstance(o, dict):
-                items.append((o.get("id") or o.get("member"),
-                              "desc" if o.get("desc") or str(o.get("direction", "")).lower() == "desc" else "asc"))
+                items.append((o.get("id") or o.get("member"), _order_direction(o)))
             elif isinstance(o, str):
                 items.append((o, "desc"))
     elif isinstance(order, str):
@@ -2148,7 +3035,13 @@ def repair_query(query: Any, ctx: Context) -> Tuple[dict, List[str]]:
                 q["dimensions"].append(m)
             elif mem.type == "time" and not any(td.get("dimension") == m for td in q["timeDimensions"]) \
                     and m not in q["dimensions"]:
-                q["timeDimensions"].append({"dimension": m, "granularity": "day"})
+                text = text_date_twin(m, ctx.catalog)
+                if text:
+                    norm_order[text] = norm_order.pop(m)
+                    if text not in q["dimensions"]:
+                        q["dimensions"].append(text)
+                else:
+                    q["dimensions"].append(m)
     q["order"] = norm_order
 
     # limit
@@ -2171,6 +3064,7 @@ def repair_query(query: Any, ctx: Context) -> Tuple[dict, List[str]]:
 
     _auto_qualified(q, ctx, notes)
     use_text_dates(q, ctx, notes)
+    post_repairs(q, ctx, notes)
 
     unknown = [k for k in q if k not in QUERY_KEYS]
     for k in unknown:
@@ -2307,7 +3201,7 @@ def validate_query(q: dict, ctx: Context) -> None:
                                                    "name dimension (player_name, team_name, ...) to \"dimensions\" "
                                                    "and order by the stat.")
 
-    if R_HOW_MANY.search(question) and not q.get("measures") \
+    if R_HOW_MANY.search(question) and not q.get("measures") and not any(k == "distinct_count" for k, _ in ctx.post) \
             and not any((cat.member(d) or Member("", "", "", "", "")).type == "number" for d in q.get("dimensions", [])):
         raise QueryError("MISSING_MEASURE", "\"How many / total\" needs a measure in \"measures\" (count or the "
                                             "stat's measure), not only a list of rows.")
@@ -2330,7 +3224,8 @@ def validate_query(q: dict, ctx: Context) -> None:
 
     # entities named in the question must survive into the filters
     values = filter_values_text(q)
-    for team in ctx.route.teams:
+    same_division = bool(re.search(r"\b(same|share[sd]?)\b.*\b(division|league)\b", question, re.I))
+    for team in ([] if same_division else ctx.route.teams):
         nick = team.split()[-1].lower() if team != "Athletics" else "athletics"
         if team == "Boston Red Sox":
             nick = "red sox"
@@ -2460,6 +3355,155 @@ def cube_sql(query: dict, timeout: float = 30.0) -> dict:
     return {"sql": inline_params(text, params), "sql_raw": text, "params": params, "pre_aggregation": pre_name}
 
 
+# ---- SQL Server date fallback ------------------------------------------------
+# Cube's SQL Server driver can't return time dimensions ({"nanosecondsDelta":0} or
+# null, Cube issue #9488). When that happens the app runs the SQL Cube generated
+# (from /v1/sql) on SQL Server itself and copies the dates into the rows.
+# Needs pyodbc and MSSQL_* (or SQL_CONNECTION_STRING) in .env; skipped otherwise.
+
+def _odbc_value(v: str) -> str:
+    if any(ch in v for ch in ";{}") or v != v.strip():
+        return "{" + v.replace("}", "}}") + "}"
+    return v
+
+
+def mssql_connection_string() -> str:
+    full = os.environ.get("SQL_CONNECTION_STRING", "").strip()
+    if full:
+        return full
+    server = os.environ.get("MSSQL_SERVER", "").strip()
+    if not server:
+        return ""
+    driver = os.environ.get("MSSQL_DRIVER", "ODBC Driver 17 for SQL Server").strip().strip("{}")
+    parts = [f"DRIVER={{{driver}}}", f"SERVER={_odbc_value(server)}"]
+    if os.environ.get("MSSQL_DATABASE", "").strip():
+        parts.append(f"DATABASE={_odbc_value(os.environ['MSSQL_DATABASE'].strip())}")
+    if os.environ.get("MSSQL_TRUSTED_CONNECTION", "no").strip().lower() in ("yes", "true", "1"):
+        parts.append("Trusted_Connection=yes")
+    else:
+        parts.append(f"UID={_odbc_value(os.environ.get('MSSQL_USERNAME', '').strip())}")
+        parts.append(f"PWD={_odbc_value(os.environ.get('MSSQL_PASSWORD', ''))}")
+    if os.environ.get("MSSQL_TRUST_SERVER_CERTIFICATE", "yes").strip().lower() in ("yes", "true", "1"):
+        parts.append("TrustServerCertificate=yes")
+    return ";".join(parts)
+
+
+DATE_FALLBACK = os.environ.get("DATE_FALLBACK_SQLSERVER", "yes").strip().lower() in ("yes", "true", "1")
+_WRITE_SQL = re.compile(r"\b(insert|update|delete|merge|drop|alter|create|truncate|exec|execute|grant|revoke)\b", re.I)
+
+
+def _datetimeoffset(value: bytes):
+    # SQL_SS_TIMESTAMPOFFSET (-155): pyodbc has no converter for it. Keep the
+    # calendar date as stored (Cube wraps dates in TODATETIMEOFFSET(x, 0)).
+    import struct
+    t = struct.unpack("<6hI2h", value)
+    return f"{t[0]:04d}-{t[1]:02d}-{t[2]:02d}"
+
+
+def run_sqlserver(sql: str, max_rows: int = 5000) -> List[dict]:
+    """Run a read-only statement on SQL Server; rows keyed by column alias."""
+    conn_str = mssql_connection_string()
+    if not conn_str:
+        raise RuntimeError("SQL Server not configured (MSSQL_SERVER / SQL_CONNECTION_STRING)")
+    body = re.sub(r"--[^\n]*|/\*.*?\*/", " ", sql, flags=re.S).strip()
+    if not re.match(r"(?is)^(select|with)\b", body) or _WRITE_SQL.search(re.sub(r"'(?:[^']|'')*'", "''", body)):
+        raise RuntimeError("not a read-only SELECT; not run")
+    import pyodbc   # ImportError is handled by the caller
+    conn = pyodbc.connect(conn_str, timeout=10, autocommit=True)
+    try:
+        conn.add_output_converter(-155, _datetimeoffset)
+        conn.timeout = CUBE_TIMEOUT_SECONDS
+        cur = conn.cursor()
+        cur.execute(body)
+        cols = [d[0] for d in cur.description or []]
+        return [dict(zip(cols, r)) for r in cur.fetchmany(max_rows)]
+    finally:
+        conn.close()
+
+
+def _alias_member(alias: str, members: List[str]) -> Optional[str]:
+    """'gold_x__first_faced_date' or 'gold_x__first_faced_date_day' -> member."""
+    a = str(alias).strip('"[]').lower()
+    for m in members:
+        base = m.replace(".", "__").lower()
+        if a == base or (a.startswith(base + "_") and a[len(base) + 1:] in GRANULARITIES):
+            return m
+    return None
+
+
+def _date_text(v: Any) -> Optional[str]:
+    if v is None:
+        return None
+    if hasattr(v, "isoformat"):
+        return v.isoformat()[:10]
+    return _parse_date(v)
+
+
+def fill_dates_from_sqlserver(query: dict, rows: List[dict], unusable: set, catalog: "Catalog",
+                              runner: Callable[[str], List[dict]] = None,
+                              sql_for: Callable[[dict], dict] = None) -> set:
+    """Fill the unusable date columns of Cube's rows from SQL Server. Returns
+    the members filled. Rows are matched on their other dimension values, or by
+    position when the row counts agree."""
+    if not DATE_FALLBACK and runner is None:
+        return set()
+    if runner is None and not mssql_connection_string():
+        return set()
+    runner = runner or run_sqlserver
+    sql_for = sql_for or cube_sql
+    try:
+        info = sql_for(query)
+        if info.get("pre_aggregation"):
+            logger.info("date fallback skipped: query uses a pre-aggregation")
+            return set()
+        sql_rows = runner(info["sql"])
+    except ImportError:
+        logger.warning("date fallback skipped: pyodbc is not installed (pip install pyodbc)")
+        return set()
+    except Exception as e:   # never fail the answer because of the fallback
+        logger.warning(f"date fallback failed: {e}")
+        return set()
+    if not sql_rows:
+        return set()
+    wanted = list(unusable)
+    keys = [d for d in query.get("dimensions", []) if d not in unusable and d in rows[0]]
+    members = wanted + keys
+    mapped = []
+    for r in sql_rows:
+        m = {}
+        for alias, v in r.items():
+            mem = _alias_member(alias, members)
+            if mem:
+                m[mem] = v
+        mapped.append(m)
+    if not any(w in mapped[0] for w in wanted):
+        logger.warning(f"date fallback: no column for {wanted} in {list(sql_rows[0])}")
+        return set()
+
+    def key_of(r):
+        return tuple("" if r.get(k) is None else str(r.get(k)) for k in keys)
+
+    by_key: Dict[tuple, List[dict]] = {}
+    for m in mapped:
+        by_key.setdefault(key_of(m), []).append(m)
+    unique = keys and all(len(v) == 1 for v in by_key.values())
+    filled = set()
+    for i, r in enumerate(rows):
+        src = None
+        if unique:
+            src = (by_key.get(key_of(r)) or [None])[0]
+        elif len(mapped) == len(rows):
+            src = mapped[i]
+        if not src:
+            continue
+        for w in wanted:
+            v = _date_text(src.get(w))
+            if v is not None:
+                r[w] = v
+                filled.add(w)
+    return filled
+
+
 def _parse_date(raw: Any) -> Optional[str]:
     if raw is None:
         return None
@@ -2478,12 +3522,12 @@ def _parse_date(raw: Any) -> Optional[str]:
         except ValueError:
             return s
     if isinstance(raw, dict):
-        for k in ("value", "raw", "date", "$date"):
-            if raw.get(k):
+        # Cube's SQL Server driver serializes a JS Date as {"nanosecondsDelta": 0}
+        # (Cube issue #9488). That dict holds no date at all -- the old code took
+        # its first number (0) as epoch seconds and showed 1970-01-01.
+        for k in ("value", "raw", "date", "$date", "iso", "string"):
+            if isinstance(raw.get(k), str) and raw[k].strip():
                 return _parse_date(raw[k])
-        for v in raw.values():
-            if isinstance(v, (str, int, float)) and v not in ("", None):
-                return _parse_date(v)
     logger.warning(f"Unusable date value from Cube: {raw!r}")
     return None
 
@@ -2495,6 +3539,7 @@ def tidy_rows(query: dict, body: dict, catalog: Catalog) -> Tuple[List[dict], Li
     warnings = []
     time_members = {td["dimension"]: td.get("granularity") for td in query.get("timeDimensions", [])
                     if td.get("granularity")}
+    raw_dates = {d for d in query.get("dimensions", []) if catalog.is_time(d)}
     out = []
     unusable = set()
     for row in rows:
@@ -2510,10 +3555,28 @@ def tidy_rows(query: dict, body: dict, catalog: Catalog) -> Tuple[List[dict], Li
                 v = _parse_date(v)
                 if v is None:
                     unusable.add(base)
+            elif base in raw_dates and v is not None:
+                v = _parse_date(v)
+                if v is None:
+                    unusable.add(base)
+            elif isinstance(v, (dict, list)):
+                # any other object Cube couldn't serialize: never show raw JSON
+                logger.warning(f"Unusable value from Cube for {base}: {v!r}")
+                v = None
+                unusable.add(base)
             new[base] = v
         out.append(new)
+    if unusable and out:
+        filled = fill_dates_from_sqlserver(query, out, unusable, catalog)
+        if filled:
+            warnings.append(f"Dates for {sorted(filled)} read from SQL Server: Cube can't return dates "
+                            f"from SQL Server (Cube issue #9488).")
+            unusable -= filled
     if unusable:
-        warnings.append(f"Cube returned no usable date for {sorted(unusable)} (shown as empty).")
+        warnings.append(f"Cube returned no usable date for {sorted(unusable)} (shown as empty). "
+                        f"Cube's SQL Server driver can't return dates (Cube issue #9488): add a string "
+                        f"twin such as first_faced_day to the cube, or set MSSQL_* in .env so the app "
+                        f"can read the dates from SQL Server.")
     order = list(time_members) + query.get("dimensions", []) + query.get("measures", [])
     keys = list(dict.fromkeys([k for k in order if not out or k in out[0]] + (list(out[0]) if out else [])))
     columns = []
@@ -2590,8 +3653,31 @@ def rollup_games(query: dict, rows: List[dict], columns: List[dict], question: s
     return out, cols, warns
 
 
+# Stats some questions ask for that no cube has. When the catalog has no member for
+# the stat, the question is answered "not in the data" at once instead of spending
+# three LLM attempts on UNKNOWN_MEMBER errors (Kershaw / Goldschmidt double plays).
+UNSUPPORTED_STATS = [
+    (re.compile(r"\b(ground(ed|s)? into (a )?double plays?|double plays?|gidp)\b", re.I),
+     ("double_play", "gidp", "grounded_into"), "double plays"),
+]
+
+
+def unsupported_stat(catalog: Catalog, question: str) -> Optional[str]:
+    """Name of a stat the question needs that no cube in the catalog has, else None."""
+    names = [m.lower() for info in catalog.cubes.values()
+             for m in list(info.measures) + list(info.dimensions)]
+    for rx, keys, label in UNSUPPORTED_STATS:
+        if rx.search(question) and not any(k in n for n in names for k in keys):
+            return label
+    return None
+
+
 def answer_question(catalog: Catalog, question: str, llm: Callable[[str], str] = None,
                     executor: Callable[[dict], dict] = None, max_retries: int = None) -> Answer:
+    missing = unsupported_stat(catalog, question)
+    if missing:
+        raise PipelineError(f"NOT_IN_DATA: the cubes have no {missing} data, so this question "
+                            f"can't be answered.", [])
     route = route_question(question)
     ans = _answer(catalog, question, route, llm, executor, max_retries)
     # A named player with no rows on one gold player cube is usually on the
@@ -2623,12 +3709,16 @@ def _answer(catalog: Catalog, question: str, route: Route, llm: Callable[[str], 
     attempts: List[dict] = []
     t_llm = t_db = 0.0
 
-    def execute(query: dict, source: str) -> Answer:
+    def execute(query: dict, source: str, notes: Optional[List[str]] = None) -> Answer:
         nonlocal t_db
         t0 = time.time()
         body = executor(query)
         t_db += time.time() - t0
         rows, columns, warns = tidy_rows(query, body, catalog)
+        warns = [n[len("warn: "):] for n in (notes or []) if n.startswith("warn: ")] + warns
+        if ctx.post and rows:
+            rows, columns, extra = apply_post(ctx, rows, columns)
+            warns += extra
         if ctx.rollup:
             empty = result_warnings(rows, query) if not rows else []
             rows, columns, extra = rollup_games(query, rows, columns, question)
@@ -2652,18 +3742,28 @@ def _answer(catalog: Catalog, question: str, route: Route, llm: Callable[[str], 
         return Answer(question, route, query, rows, columns, warns + extra, "rule", attempts,
                       round(t_llm, 3), round(t_db, 3))
 
+    ctx.opening_day = resolve_opening_day(question, executor)
+
     # 1) a saved, verified example for (practically) the same question
     for ratio, ex in similar_examples(question, topic.name, k=1, min_ratio=0.97):
         try:
-            q, _ = repair_query(json.loads(json.dumps(ex["query"])), ctx)
+            ctx.post = []
+            q, ex_notes = repair_query(json.loads(json.dumps(ex["query"])), ctx)
             validate_query(q, ctx)
-            return execute(q, "example")
+            return execute(q, "example", ex_notes)
         except (QueryError, CubeError) as e:
             attempts.append({"attempt": 0, "stage": "example", "error": str(e)})
 
     # 2) generate
-    hint = ""
+    hint = f"\nNOTE: Opening Day {R_YEAR.search(question).group(0)} was {ctx.opening_day}." if ctx.opening_day else ""
+    started = time.time()
     for i in range(1, max_retries + 1):
+        # The HTTP middleware gives up at REQUEST_TIMEOUT_SECONDS but cannot stop this
+        # thread, which kept calling Ollama and stacked up load ("LLM request failed:
+        # timed out" for 6 questions in a row). Stop starting new attempts in time.
+        if i > 1 and time.time() - started > LLM_BUDGET_SECONDS:
+            attempts.append({"attempt": i, "stage": "llm", "error": f"LLM time budget of {LLM_BUDGET_SECONDS}s used up"})
+            break
         prompt = build_prompt(catalog, question, topic, hint)
         rec: Dict[str, Any] = {"attempt": i, "prompt_chars": len(prompt)}
         t0 = time.time()
@@ -2673,6 +3773,16 @@ def _answer(catalog: Catalog, question: str, route: Route, llm: Callable[[str], 
             t_llm += time.time() - t0
             rec.update(stage="llm", error=str(e))
             attempts.append(rec)
+            if _UNREACHABLE_RE.search(str(e)):
+                # Ollama is down (WinError 10065 / connection refused): retrying the
+                # same host three times in 0.2s only produced three identical errors.
+                if i < max_retries:
+                    time.sleep(LLM_UNREACHABLE_BACKOFF_SECONDS)
+                    continue
+                raise PipelineError(f"Ollama is unreachable at {OLLAMA_BASE_URL} ({e}). "
+                                    f"Start Ollama / check the network, then retry.", attempts)
+            if "timed out" in str(e).lower() and time.time() - started > LLM_BUDGET_SECONDS / 2:
+                break   # a second timeout would push the request past the HTTP timeout
             hint += "\n\n(The previous model call failed before answering; just answer again.)" \
                 if "model call failed" not in hint else ""
             continue
@@ -2681,10 +3791,11 @@ def _answer(catalog: Catalog, question: str, route: Route, llm: Callable[[str], 
         query = None
         try:
             parsed = parse_json_query(extract_json_object(raw))
+            ctx.post = []
             query, notes = repair_query(parsed, ctx)
             rec["query"], rec["repairs"] = query, notes
             validate_query(query, ctx)
-            ans = execute(query, "llm")
+            ans = execute(query, "llm", notes)
             attempts.append(rec)
             if AUTO_SAVE_EXAMPLES and ans.rows and not ans.warnings:
                 save_example(question, topic.name, query)
@@ -2861,6 +3972,7 @@ def ask(req: QuestionRequest):
             "parser": _route_info(ans.route),
             "attempts": [{k: v for k, v in a.items() if k != "raw"} for a in ans.attempts],
             "time_llm": ans.time_llm, "time_db": ans.time_db, "time_total": total,
+            "app_version": APP_VERSION,
         }
     except PipelineError as e:
         STATE.stats["failed"] += 1
@@ -3004,7 +4116,7 @@ def reflect_topics():
 @app.get("/model")
 def model_info():
     return {"model": OLLAMA_MODEL, "base_url": OLLAMA_BASE_URL, "num_ctx": LLM_NUM_CTX,
-            "num_predict": LLM_NUM_PREDICT, "temperature": 0, "provider": "ollama"}
+            "num_predict": LLM_NUM_PREDICT, "temperature": 0, "provider": "ollama", "app_version": APP_VERSION}
 
 
 TEST_QUESTIONS = [

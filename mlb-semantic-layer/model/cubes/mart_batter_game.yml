@@ -279,7 +279,7 @@ cubes:
         description: Pop-ups.
 
       - name: avg_exit_velo
-        sql: avg_exit_velo
+        sql: "CAST({CUBE}.avg_exit_velo AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: Avg Exit Velo
         description: Average exit velocity (mph). Unweighted average of the row-level values.
@@ -291,13 +291,13 @@ cubes:
         description: Maximum exit velocity (mph). Highest row-level value.
 
       - name: avg_launch_angle
-        sql: avg_launch_angle
+        sql: "CAST({CUBE}.avg_launch_angle AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: Avg Launch Angle
         description: Average launch angle (degrees). Unweighted average of the row-level values.
 
       - name: avg_hit_distance
-        sql: avg_hit_distance
+        sql: "CAST({CUBE}.avg_hit_distance AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: Avg Hit Distance
         description: Average hit distance (feet). Unweighted average of the row-level values.

@@ -219,7 +219,7 @@ cubes:
         title: Strikeouts
 
       - name: avg_velo
-        sql: avg_velo
+        sql: "CAST({CUBE}.avg_velo AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: Avg Velo
         description: Average release speed (mph). Unweighted average of the row-level values.
@@ -237,25 +237,25 @@ cubes:
         description: Minimum release speed (mph). Lowest row-level value.
 
       - name: avg_spin_rate
-        sql: avg_spin_rate
+        sql: "CAST({CUBE}.avg_spin_rate AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: Avg Spin Rate
         description: Average spin rate (rpm). Unweighted average of the row-level values.
 
       - name: avg_h_break
-        sql: avg_h_break
+        sql: "CAST({CUBE}.avg_h_break AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: Avg H Break
         description: Average horizontal movement (pfx_x, inches). Unweighted average of the row-level values.
 
       - name: avg_v_break
-        sql: avg_v_break
+        sql: "CAST({CUBE}.avg_v_break AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: Avg V Break
         description: Average vertical movement (pfx_z, inches). Unweighted average of the row-level values.
 
       - name: avg_extension
-        sql: avg_extension
+        sql: "CAST({CUBE}.avg_extension AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: Avg Extension
         description: Average pitcher extension toward home plate (feet). Unweighted average of the row-level values.

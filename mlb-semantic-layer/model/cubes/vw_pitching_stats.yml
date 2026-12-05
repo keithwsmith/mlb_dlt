@@ -173,7 +173,7 @@ cubes:
         title: "Total Strikeouts"
 
       - name: avg_era
-        sql: era
+        sql: "CAST({CUBE}.era AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: "Average ERA"
         # CAVEAT: unweighted average across player-seasons, not

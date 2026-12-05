@@ -230,31 +230,31 @@ cubes:
         title: "Distinct Batters"
 
       - name: hard_hit_rate
-        sql: is_hard_hit
+        sql: "CAST({CUBE}.is_hard_hit AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: "Hard-Hit Rate"
         format: percent
 
       - name: barrel_rate
-        sql: is_barrel
+        sql: "CAST({CUBE}.is_barrel AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: "Barrel Rate"
         format: percent
 
       - name: sweet_spot_rate
-        sql: is_sweet_spot
+        sql: "CAST({CUBE}.is_sweet_spot AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: "Sweet Spot Rate"
         format: percent
 
       - name: out_rate
-        sql: is_out
+        sql: "CAST({CUBE}.is_out AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: "Out Rate"
         format: percent
 
       - name: avg_exit_velocity
-        sql: exit_velocity
+        sql: "CAST({CUBE}.exit_velocity AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: "Average Exit Velocity"
 
@@ -264,12 +264,12 @@ cubes:
         title: "Max Exit Velocity"
 
       - name: avg_launch_angle
-        sql: launch_angle
+        sql: "CAST({CUBE}.launch_angle AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: "Average Launch Angle"
 
       - name: avg_hit_distance
-        sql: hit_distance
+        sql: "CAST({CUBE}.hit_distance AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: "Average Hit Distance"
 
@@ -279,7 +279,7 @@ cubes:
         title: "Max Hit Distance"
 
       - name: avg_release_speed
-        sql: release_speed
+        sql: "CAST({CUBE}.release_speed AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: "Average Pitch Speed (Hit)"
 

@@ -308,6 +308,18 @@ cubes:
         title: Home Hits
         description: Home hits.
 
+      - name: combined_hits
+        sql: "{home_hits} + {away_hits}"
+        type: number
+        title: Combined Hits
+        description: Hits by both teams (home_hits + away_hits). Order by it desc for "games with the most combined hits".
+
+      - name: combined_runs
+        sql: "{total_home_runs} + {total_away_runs}"
+        type: number
+        title: Combined Runs
+        description: Runs by both teams (total_home_runs + total_away_runs).
+
       - name: one_run_game_count
         sql: is_one_run_game
         type: sum

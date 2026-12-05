@@ -13,6 +13,8 @@ Natural-language questions over the MLB data warehouse: a FastAPI app (app.py) t
 - `client_run_all.bat`
 - `cube_json_prototype.py`
 - `export.py`
+- `failed.json`
+- `failed1.json`
 - `failed_questions.json`
 - `finetune.py`
 - `git_agent.py`
@@ -75,4 +77,4 @@ ollama pull qwen2.5-coder:7b
 [mlb_dlt](https://github.com/keithwsmith/mlb_dlt.git) — MLB Stats API → SQL Server data warehouse
 
 ---
-*Generated 2026-12-02*
+*Generated 2026-12-04*

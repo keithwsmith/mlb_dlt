@@ -107,7 +107,7 @@ cubes:
         title: "Total Called Strikes Outside Zone"
 
       - name: avg_called_strikes_outside_zone
-        sql: called_strikes_outside_zone
+        sql: "CAST({CUBE}.called_strikes_outside_zone AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: "Average Called Strikes Outside Zone per Game"
 

@@ -27,6 +27,12 @@
     is_qualified: PA >= 3.1 per team game (MLB's batting-title rule), using
     the games played by the team the player finished the season with.
     ops_plus is NOT park-adjusted: 100 * (OBP/lgOBP + SLG/lgSLG - 1).
+
+    ground_into_double_play comes from the MLB season stats feed
+    (dw.player_stats -> fact_player_stats.ground_into_double_play), not the
+    box score: the box score has no GIDP column. It is a season total, so it
+    has no per-game breakdown. See the season_gidp CTE for how rows are
+    deduplicated and added up.
 */
 
 with box as (
@@ -80,6 +86,29 @@ pitch_level as (
     join regular_season_games g
         on g.game_pk = m.game_pk
     group by m.season, m.batter_id
+
+),
+
+season_gidp as (
+
+    -- fact_player_stats can hold the same player/team/season more than once
+    -- (one row per dlt load as stats update during the season), so take the
+    -- latest (largest) value per team first, then add up the teams for a
+    -- traded player. A combined row with no team_id (if the feed sends one)
+    -- is used only when there are no per-team rows.
+    select
+        season,
+        player_id,
+        coalesce(sum(case when team_id is not null then team_gidp end),
+                 max(case when team_id is null     then team_gidp end))     as ground_into_double_play
+    from (
+        select season, player_id, team_id,
+               max(ground_into_double_play)                                 as team_gidp
+        from {{ ref('fact_player_stats') }}
+        where ground_into_double_play is not null
+        group by season, player_id, team_id
+    ) t
+    group by season, player_id
 
 ),
 
@@ -145,6 +174,7 @@ combined as (
         b.*,
         coalesce(p.hit_by_pitch, 0)                                         as hit_by_pitch,
         coalesce(p.sac_flies, 0)                                            as sac_flies,
+        coalesce(sg.ground_into_double_play, 0)                             as ground_into_double_play,
         b.hits - b.doubles - b.triples - b.home_runs                        as singles,
         b.hits + b.doubles + 2 * b.triples + 3 * b.home_runs                as total_bases,
         b.at_bats + b.walks + coalesce(p.hit_by_pitch, 0)
@@ -161,6 +191,8 @@ combined as (
     from season_box b
     left join pitch_level p
         on p.season = b.season and p.player_id = b.player_id
+    left join season_gidp sg
+        on sg.season = b.season and sg.player_id = b.player_id
     left join last_team lt
         on lt.season = b.season and lt.player_id = b.player_id
     left join teams_played_for tp
@@ -207,6 +239,7 @@ select
     r.stolen_bases,
     r.total_bases,
     r.left_on_base,
+    r.ground_into_double_play,
 
     round(r.avg_raw, 3)                                                     as batting_avg,
     round(r.obp_raw, 3)                                                     as on_base_pct,

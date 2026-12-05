@@ -286,12 +286,12 @@ cubes:
         title: "Total Attendance"
 
       - name: avg_attendance
-        sql: attendance
+        sql: "CAST({CUBE}.attendance AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: "Average Attendance"
 
       - name: avg_game_duration_minutes
-        sql: game_duration_minutes
+        sql: "CAST({CUBE}.game_duration_minutes AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: "Average Game Duration (min)"
         # avg, not sum -- summing durations across many games isn't a

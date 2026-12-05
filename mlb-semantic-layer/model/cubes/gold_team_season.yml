@@ -227,6 +227,84 @@ cubes:
         format: percent
         description: wins / (wins + losses), 3 decimals. Re-computed from the summed components, so it stays correct at any grouping.
 
+      - name: home_win_pct
+        sql: ROUND(1.0 * {home_wins} / NULLIF(({home_wins} + {home_losses}), 0), 3)
+        type: number
+        title: Home Win %
+        format: percent
+        description: home_wins / (home_wins + home_losses), 3 decimals, computed in SQL so it can be ranked.
+
+      - name: home_games
+        sql: "{home_wins} + {home_losses}"
+        type: number
+        title: Home Games
+        description: home_wins + home_losses (decisions; ties are not split by home).
+
+      - name: away_win_pct
+        sql: ROUND(1.0 * {away_wins} / NULLIF(({away_wins} + {away_losses}), 0), 3)
+        type: number
+        title: Away Win %
+        format: percent
+        description: away_wins / (away_wins + away_losses), 3 decimals, computed in SQL so it can be ranked.
+
+      - name: away_games
+        sql: "{away_wins} + {away_losses}"
+        type: number
+        title: Away Games
+        description: away_wins + away_losses (decisions; ties are not split by away).
+
+      - name: day_win_pct
+        sql: ROUND(1.0 * {day_wins} / NULLIF(({day_wins} + {day_losses}), 0), 3)
+        type: number
+        title: Day Win %
+        format: percent
+        description: day_wins / (day_wins + day_losses), 3 decimals, computed in SQL so it can be ranked.
+
+      - name: day_games
+        sql: "{day_wins} + {day_losses}"
+        type: number
+        title: Day Games
+        description: day_wins + day_losses (decisions; ties are not split by day).
+
+      - name: night_win_pct
+        sql: ROUND(1.0 * {night_wins} / NULLIF(({night_wins} + {night_losses}), 0), 3)
+        type: number
+        title: Night Win %
+        format: percent
+        description: night_wins / (night_wins + night_losses), 3 decimals, computed in SQL so it can be ranked.
+
+      - name: night_games
+        sql: "{night_wins} + {night_losses}"
+        type: number
+        title: Night Games
+        description: night_wins + night_losses (decisions; ties are not split by night).
+
+      - name: interleague_win_pct
+        sql: ROUND(1.0 * {interleague_wins} / NULLIF(({interleague_wins} + {interleague_losses}), 0), 3)
+        type: number
+        title: Interleague Win %
+        format: percent
+        description: interleague_wins / (interleague_wins + interleague_losses), 3 decimals, computed in SQL so it can be ranked.
+
+      - name: interleague_games
+        sql: "{interleague_wins} + {interleague_losses}"
+        type: number
+        title: Interleague Games
+        description: interleague_wins + interleague_losses (decisions; ties are not split by interleague).
+
+      - name: one_run_win_pct
+        sql: ROUND(1.0 * {one_run_wins} / NULLIF(({one_run_wins} + {one_run_losses}), 0), 3)
+        type: number
+        title: One-Run Win %
+        format: percent
+        description: one_run_wins / (one_run_wins + one_run_losses), 3 decimals, computed in SQL so it can be ranked.
+
+      - name: one_run_games
+        sql: "{one_run_wins} + {one_run_losses}"
+        type: number
+        title: One-Run Games
+        description: one_run_wins + one_run_losses (decisions; ties are not split by one-run).
+
       - name: runs_per_game
         sql: 1.0 * {runs_scored} / NULLIF({games}, 0)
         type: number
@@ -240,7 +318,7 @@ cubes:
         description: Runs allowed per game. Re-computed from the summed components, so it stays correct at any grouping.
 
       - name: avg_home_attendance
-        sql: avg_home_attendance
+        sql: "CAST({CUBE}.avg_home_attendance AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: Avg Home Attendance
         description: Average home attendance per game with attendance > 0. Unweighted average of the row-level values.

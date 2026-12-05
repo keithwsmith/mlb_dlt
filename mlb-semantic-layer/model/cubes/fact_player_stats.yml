@@ -138,6 +138,16 @@ cubes:
         type: number
         public: false
 
+      - name: ground_into_double_play
+        sql: ground_into_double_play
+        type: number
+        public: false
+
+      - name: pitching_ground_into_double_play
+        sql: pitching_ground_into_double_play
+        type: number
+        public: false
+
       - name: caught_stealing
         sql: caught_stealing
         type: number
@@ -388,6 +398,12 @@ cubes:
         type: sum
         title: "Total Stolen Bases"
 
+      - name: total_ground_into_double_play
+        sql: ground_into_double_play
+        type: sum
+        title: "Total Grounded Into Double Plays"
+        description: "Times the batter grounded into a double play (GIDP, hitting stats). Not total_double_plays, which counts double plays turned as a fielder."
+
       - name: total_walks
         sql: walks
         type: sum
@@ -420,6 +436,12 @@ cubes:
         sql: saves
         type: sum
         title: "Total Saves"
+
+      - name: total_pitching_ground_into_double_play
+        sql: pitching_ground_into_double_play
+        type: sum
+        title: "Total Double Plays Induced (pitching GIDP)"
+        description: "Ground-ball double plays induced by the pitcher (pitching stats)."
 
       - name: total_strikeouts_pitched
         sql: strikeouts_pitched

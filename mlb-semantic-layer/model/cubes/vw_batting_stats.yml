@@ -204,7 +204,7 @@ cubes:
         title: "Total RBI"
 
       - name: avg_ops
-        sql: ops
+        sql: "CAST({CUBE}.ops AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: "Average OPS"
         # CAVEAT: unweighted average across player-seasons, not

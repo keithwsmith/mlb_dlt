@@ -195,19 +195,19 @@ cubes:
         description: Barreled batted balls.
 
       - name: avg_plate_x
-        sql: avg_plate_x
+        sql: "CAST({CUBE}.avg_plate_x AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: Avg Plate X
         description: Average horizontal pitch location (feet from center). Unweighted average of the row-level values.
 
       - name: avg_plate_z
-        sql: avg_plate_z
+        sql: "CAST({CUBE}.avg_plate_z AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: Avg Plate Z
         description: Average vertical pitch location (feet from ground). Unweighted average of the row-level values.
 
       - name: avg_exit_velo
-        sql: avg_exit_velo
+        sql: "CAST({CUBE}.avg_exit_velo AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: Avg Exit Velo
         description: Average exit velocity (mph). Unweighted average of the row-level values.
@@ -219,7 +219,7 @@ cubes:
         description: Maximum exit velocity (mph). Highest row-level value.
 
       - name: avg_launch_angle
-        sql: avg_launch_angle
+        sql: "CAST({CUBE}.avg_launch_angle AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: Avg Launch Angle
         description: Average launch angle (degrees). Unweighted average of the row-level values.

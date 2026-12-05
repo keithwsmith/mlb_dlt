@@ -313,7 +313,7 @@ cubes:
         title: "Total Away Score"
 
       - name: avg_run_diff
-        sql: run_diff
+        sql: "CAST({CUBE}.run_diff AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: "Average Run Differential"
 

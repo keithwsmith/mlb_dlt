@@ -555,73 +555,73 @@ cubes:
       #    correctly excludes has_location=0 pitches from the
       #    denominator since those flags are NULL, not 0. ─────────────
       - name: swing_rate
-        sql: is_swing
+        sql: "CAST({CUBE}.is_swing AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: "Swing Rate"
 
       - name: whiff_rate
-        sql: is_whiff
+        sql: "CAST({CUBE}.is_whiff AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: "Whiff Rate"
 
       - name: chase_rate
-        sql: is_chase
+        sql: "CAST({CUBE}.is_chase AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: "Chase Rate"
 
       - name: zone_swing_rate
-        sql: is_zone_swing
+        sql: "CAST({CUBE}.is_zone_swing AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: "Zone Swing Rate"
 
       - name: zone_whiff_rate
-        sql: is_zone_whiff
+        sql: "CAST({CUBE}.is_zone_whiff AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: "Zone Whiff Rate"
 
       - name: edge_rate
-        sql: is_edge_pitch
+        sql: "CAST({CUBE}.is_edge_pitch AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: "Edge Pitch Rate"
 
       - name: called_strike_rate
-        sql: is_called_strike
+        sql: "CAST({CUBE}.is_called_strike AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: "Called Strike Rate"
 
       - name: zone_rate
-        sql: is_in_strike_zone
+        sql: "CAST({CUBE}.is_in_strike_zone AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: "Zone Rate"
 
       - name: missed_call_favoring_pitcher_rate
-        sql: is_called_strike_outside_zone
+        sql: "CAST({CUBE}.is_called_strike_outside_zone AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: "Missed-Call Rate Favoring Pitcher"
 
       - name: missed_call_favoring_batter_rate
-        sql: is_ball_inside_zone
+        sql: "CAST({CUBE}.is_ball_inside_zone AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: "Missed-Call Rate Favoring Batter"
 
       # ── Physics averages ─────────────────────────────────────────
       - name: avg_release_speed
-        sql: release_speed
+        sql: "CAST({CUBE}.release_speed AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: "Average Release Speed"
 
       - name: avg_spin_rate
-        sql: spin_rate
+        sql: "CAST({CUBE}.spin_rate AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: "Average Spin Rate"
 
       - name: avg_exit_velocity
-        sql: exit_velocity
+        sql: "CAST({CUBE}.exit_velocity AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: "Average Exit Velocity"
 
       - name: avg_launch_angle
-        sql: launch_angle
+        sql: "CAST({CUBE}.launch_angle AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: "Average Launch Angle"
 

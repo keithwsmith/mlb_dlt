@@ -23,7 +23,10 @@ import sys
 # ============================================================================
 
 SERVER_URL      = "http://127.0.0.1:8000"
-REQUEST_TIMEOUT = 600           # seconds — allows for 3 LLM retries
+REQUEST_TIMEOUT = 600           # seconds — allows for 3 LLM retries (hard wall-clock limit, see ask())
+CONNECT_RETRIES = 3             # attempts when the server can't be reached
+CONNECT_BACKOFF = 5             # seconds between those attempts
+MAX_CONSECUTIVE_DOWN = 3        # stop the batch after this many "server/LLM down" failures in a row
 CACHE_FOLDER    = "query_cache"
 RESULTS_FOLDER  = "query_results"
 LOG_FOLDER      = "logs"
@@ -228,6 +231,9 @@ class QueryResult:
     error:      Optional[str] = None
     sql_server: str = ""           # the SQL Server query Cube ran (from the server's /sql)
     pre_aggregation: str = ""      # Cube pre-aggregation table used instead, if any
+    warnings: List[str] = field(default_factory=list)   # server warnings (0 rows, minimum samples, ...)
+    topic: str = ""                # router topic the server picked
+    app_version: str = ""          # server version that produced the answer (cache key)
 
     @property
     def success(self) -> bool:
@@ -251,6 +257,9 @@ class QueryResult:
             'row_count':  self.row_count,
             'sql_server': self.sql_server,
             'pre_aggregation': self.pre_aggregation,
+            'warnings':   self.warnings,
+            'topic':      self.topic,
+            'app_version': self.app_version,
         }
 
     def __str__(self) -> str:
@@ -265,6 +274,8 @@ class QueryResult:
             if self.sql_server:
                 output += f"SQL Server:\n{self.sql_server}\n"
             output += f"Rows: {self.row_count}\n"
+            for w in self.warnings:
+                output += f"Warning: {w}\n"
             if self.rows:
                 output += "Results:\n"
                 for i, row in enumerate(self.rows[:10], 1):   # cap display at 10
@@ -463,12 +474,15 @@ class QueryCache:
 
     def __init__(self, cache_folder: str = CACHE_FOLDER):
         self.cache_folder = cache_folder
+        self.version = ""          # server app_version; set by the client after /model
         Path(cache_folder).mkdir(exist_ok=True)
         logger.info(f"Cache initialized: {cache_folder}")
 
     def _get_cache_key(self, question: str) -> str:
+        # Keyed on the server version too: answers cached before a server fix were
+        # otherwise returned forever (the cache never expires).
         import hashlib
-        return hashlib.md5(question.encode()).hexdigest()
+        return hashlib.md5(f"{self.version}|{question}".encode()).hexdigest()
 
     def _get_cache_file(self, question: str) -> str:
         key = self._get_cache_key(question)
@@ -484,7 +498,8 @@ class QueryCache:
                 # Strip computed properties that are not constructor args
                 data.pop('success', None)
                 data.pop('row_count', None)
-                result = QueryResult(**data)
+                fields_ = set(QueryResult.__dataclass_fields__)
+                result = QueryResult(**{k: v for k, v in data.items() if k in fields_})
             logger.debug(f"Cache HIT: {question[:60]}...")
             return result
         except Exception as e:
@@ -548,11 +563,7 @@ class MLBQueryClient:
 
         try:
             start_time = time.time()
-            response = requests.post(
-                f"{self.server_url}/ask",
-                json={"question": question},
-                timeout=REQUEST_TIMEOUT
-            )
+            response = self._post_with_deadline(f"{self.server_url}/ask", {"question": question})
 
             data       = response.json()
             total_time = time.time() - start_time
@@ -576,6 +587,9 @@ class MLBQueryClient:
                     time_total=data.get("time_total", total_time),
                     sql_server=data.get("sql_server", "") or "",
                     pre_aggregation=data.get("pre_aggregation", "") or "",
+                    warnings=list(data.get("warnings") or []),
+                    topic=(data.get("parser") or {}).get("topic", ""),
+                    app_version=data.get("app_version", "") or "",
                 )
                 if data.get("sql_server_error"):
                     logger.warning(f"No SQL Server query: {data['sql_server_error']}")
@@ -589,7 +603,7 @@ class MLBQueryClient:
 
             return result
 
-        except requests.exceptions.Timeout:
+        except (requests.exceptions.Timeout, TimeoutError):
             logger.error("Request timeout")
             return QueryResult(
                 question=question, sql="", rows=[], source="error",
@@ -610,6 +624,31 @@ class MLBQueryClient:
                 time_llm=0, time_db=0, time_total=0,
                 error=str(e)
             )
+
+    def _post_with_deadline(self, url: str, payload: dict):
+        """POST with a hard wall-clock limit and retries while the server is unreachable.
+
+        requests' timeout is per socket read, not total, so one question was logged
+        at 10,877s. The request runs in a worker thread and is abandoned at
+        REQUEST_TIMEOUT. A refused connection is retried CONNECT_RETRIES times
+        (the server may be restarting) before giving up."""
+        from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
+        last_exc = None
+        for attempt in range(1, CONNECT_RETRIES + 1):
+            pool = ThreadPoolExecutor(max_workers=1)
+            future = pool.submit(requests.post, url, json=payload, timeout=(10, REQUEST_TIMEOUT))
+            try:
+                return future.result(timeout=REQUEST_TIMEOUT + 15)
+            except FutureTimeout:
+                raise TimeoutError(f"no response after {REQUEST_TIMEOUT}s")
+            except requests.exceptions.ConnectionError as e:
+                last_exc = e
+                logger.warning(f"Server unreachable (attempt {attempt}/{CONNECT_RETRIES}): {e}")
+                if attempt < CONNECT_RETRIES:
+                    time.sleep(CONNECT_BACKOFF * attempt)
+            finally:
+                pool.shutdown(wait=False)
+        raise last_exc
 
     def translate(self, cube_query) -> Dict:
         """SQL Server text for a Cube JSON query (dict or JSON string), via the
@@ -648,13 +687,27 @@ class MLBQueryClient:
         results    = []
         start_time = time.time()
 
+        down_streak = 0
         for i, question in enumerate(questions, 1):
+            if down_streak >= MAX_CONSECUTIVE_DOWN:
+                # The server or Ollama is down: the remaining questions would all fail
+                # the same way (21 "Could not connect" + 10 "unreachable host" failures
+                # in the Dec 2 / Dec 3 runs). Record them as skipped instead.
+                results.append(QueryResult(question=question, sql="", rows=[], source="skipped",
+                                           time_llm=0, time_db=0, time_total=0,
+                                           error="Skipped: server or LLM unreachable for "
+                                                 f"{MAX_CONSECUTIVE_DOWN} questions in a row"))
+                continue
             if verbose:
                 print(f"\n[{i}/{len(questions)}] {question[:80]}")
                 print("-" * 60)
 
             result = self.ask(question)
             results.append(result)
+            down_streak = down_streak + 1 if is_infrastructure_error(result.error) else 0
+            if down_streak == MAX_CONSECUTIVE_DOWN:
+                logger.error(f"{MAX_CONSECUTIVE_DOWN} infrastructure failures in a row -- skipping the rest. "
+                             f"Last error: {result.error}")
 
             if verbose:
                 print(result)
@@ -819,7 +872,7 @@ class ResultExporter:
             writer.writerow([
                 'Question', 'Success', 'Row Count', 'Source',
                 'LLM Time (s)', 'DB Time (s)', 'Total Time (s)', 'Error',
-                'Answer', 'Cube Query', 'SQL Server Query', 'Pre-aggregation'
+                'Answer', 'Cube Query', 'SQL Server Query', 'Pre-aggregation', 'Warnings', 'Topic'
             ])
             for result in results.results:
                 writer.writerow([
@@ -835,6 +888,8 @@ class ResultExporter:
                     compact_json(result.sql),
                     result.sql_server,
                     result.pre_aggregation,
+                    " | ".join(result.warnings),
+                    result.topic,
                 ])
 
         logger.info(f"Results exported to {filepath}")
@@ -874,7 +929,11 @@ class ResultExporter:
                         f.write(f"**SQL Server**:\n```sql\n{result.sql_server}\n```\n\n")
                     if result.pre_aggregation:
                         f.write(f"**Pre-aggregation used**: {result.pre_aggregation}\n\n")
+                    if result.topic:
+                        f.write(f"**Topic**: {result.topic}\n\n")
                     f.write(f"**Rows**: {result.row_count}\n\n")
+                    for w in result.warnings:
+                        f.write(f"**Warning**: {w}\n\n")
                     if result.rows and len(result.rows) <= 10:
                         f.write("**Results**:\n```\n")
                         for row in result.rows:
@@ -925,6 +984,8 @@ class ResultExporter:
                 f.write(f"-- Answer:   {answer_text(r.rows, 300)}\n")
                 if r.pre_aggregation:
                     f.write(f"-- Note:     Cube answered from pre-aggregation {r.pre_aggregation}\n")
+                for w in r.warnings:
+                    f.write(f"-- Warning:  {w[:200]}\n")
                 if r.sql_server:
                     sql = tag_select(r.sql_server.strip().rstrip(";"), qno)
                     f.write(sql + ";\n\n")
@@ -1053,6 +1114,16 @@ class ResultExporter:
 # ============================================================================
 # MAIN
 # ============================================================================
+
+_INFRA_ERROR_RE = re.compile(r"Could not connect to server|unreachable|Ollama is unreachable|connection refused|"
+                             r"LLM request failed|Request timed out|Request timeout|Cube could not run",
+                             re.IGNORECASE)
+
+
+def is_infrastructure_error(error: Optional[str]) -> bool:
+    """Failures of the server / Ollama / Cube rather than of the question itself."""
+    return bool(error and _INFRA_ERROR_RE.search(error))
+
 
 def compact_json(text: str) -> str:
     """Cube query on one line (for CSV cells)."""
@@ -1288,6 +1359,9 @@ Examples:
     # Model info
     model_info = client.get_model_info()
     if model_info:
+        if client.cache is not None:
+            client.cache.version = model_info.get("app_version", "") or ""
+        print(f"Server   : {model_info.get('app_version') or '(no version)'}")
         print(f"Model    : {model_info.get('model')}")
         print(f"Context  : {model_info.get('num_ctx')}")
         print(f"Predict  : {model_info.get('num_predict')}")

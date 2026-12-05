@@ -298,13 +298,17 @@ cubes:
         title: "Total Runs Allowed"
 
       - name: avg_runs_scored
-        sql: team_score
-        type: avg
+        # AVG of the int column truncated on SQL Server (4 instead of 4.919):
+        # average as FLOAT, rounded to 3 decimals in SQL so SQL Server and the app agree.
+        sql: "ROUND(AVG(CAST({CUBE}.team_score AS FLOAT)), 3)"
+        type: number
         title: "Average Runs Scored"
 
       - name: avg_runs_allowed
-        sql: opponent_score
-        type: avg
+        # AVG of the int column truncated on SQL Server (4 instead of 4.919):
+        # average as FLOAT, rounded to 3 decimals in SQL so SQL Server and the app agree.
+        sql: "ROUND(AVG(CAST({CUBE}.opponent_score AS FLOAT)), 3)"
+        type: number
         title: "Average Runs Allowed"
 
       - name: run_differential

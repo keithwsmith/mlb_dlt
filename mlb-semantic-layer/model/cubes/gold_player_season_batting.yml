@@ -263,6 +263,12 @@ cubes:
         title: Left On Base
         description: Runners left on base.
 
+      - name: ground_into_double_play
+        sql: ground_into_double_play
+        type: sum
+        title: Grounded Into Double Plays
+        description: Times the batter grounded into a double play (GIDP), season total from the MLB season stats feed.
+
       - name: tracked_games
         sql: tracked_games
         type: sum

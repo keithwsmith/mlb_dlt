@@ -10,6 +10,7 @@ warehouse using [dlt](https://dlthub.com) and [dbt](https://www.getdbt.com).
 
 | Folder | Script | Description |
 |--------|--------|-------------|
+| [`compare_app`](compare_app/) | compare_app.py | Python Web App |
 | [`mlb_orchestration`](mlb_orchestration/) | pipeline.py | Orchestration pipeline that coordinates and sequences all MLB dlt loads |
 | [`mlb_lineage`](mlb_lineage/) | lineage_builder.py | Builds and exports dbt lineage metadata for the MLB data warehouse |
 | [`mlb_dlt`](mlb_dlt/) | mlb_load.py | Core dlt-based ELT loader that pulls data from the MLB Stats API and loads it into a SQL Server data warehouse |
@@ -233,4 +234,4 @@ mlb_dlt/
 ```
 
 ---
-*Generated 2026-12-02*
+*Generated 2026-12-04*

@@ -247,7 +247,7 @@ cubes:
         title: "Total Pitches"
 
       - name: avg_pitches_per_ab
-        sql: total_pitches
+        sql: "CAST({CUBE}.total_pitches AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: "Average Pitches per At-Bat"
 
@@ -277,36 +277,36 @@ cubes:
         title: "Total Called Strikes"
 
       - name: hard_hit_rate
-        sql: is_hard_hit
+        sql: "CAST({CUBE}.is_hard_hit AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: "Hard-Hit Rate"
         format: percent
 
       - name: long_ab_rate
-        sql: is_long_ab
+        sql: "CAST({CUBE}.is_long_ab AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: "Long At-Bat Rate (6+ Pitches)"
         format: percent
 
       - name: in_play_rate
-        sql: ended_in_play
+        sql: "CAST({CUBE}.ended_in_play AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: "Ball In Play Rate"
         format: percent
 
       - name: out_rate
-        sql: ended_in_out
+        sql: "CAST({CUBE}.ended_in_out AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: "Out Rate"
         format: percent
 
       - name: avg_exit_velocity
-        sql: exit_velocity
+        sql: "CAST({CUBE}.exit_velocity AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: "Average Exit Velocity"
 
       - name: avg_launch_angle
-        sql: launch_angle
+        sql: "CAST({CUBE}.launch_angle AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: "Average Launch Angle"
 
@@ -316,7 +316,7 @@ cubes:
         title: "Fastest Pitch"
 
       - name: avg_of_avg_pitch_speed
-        sql: avg_pitch_speed
+        sql: "CAST({CUBE}.avg_pitch_speed AS FLOAT)"   # AVG of an int/bit column truncates on SQL Server
         type: avg
         title: "Average Pitch Speed (unweighted)"
         # CAVEAT: this averages each at-bat's own average, NOT weighted
