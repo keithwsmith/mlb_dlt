@@ -72,22 +72,32 @@ The `dbt_baseball` project contains:
 
 | Folder | Description |
 |--------|-------------|
-| [`mlb_app`](mlb_app/) | FastAPI + React (in-browser Babel, no build step) web app for exploring the MLB data warehouse — browse games, players, teams, awards, draft picks, and umpires, backed by the `silver` star schema and `dw.player_game_stats` |
+| [`mlb_app`](mlb_app/) | FastAPI + React (in-browser Babel, no build step) web app for exploring the MLB data warehouse — browse games, players, teams, awards, draft picks, and umpires, backed by the `silver` star schema |
 
 The `mlb_app` project contains:
 
 | File | Purpose |
 |------|---------|
-| `main.py` | FastAPI app — route definitions, CORS, centralised error handling |
-| `db.py` | pyodbc connection helper, incl. a `DATETIMEOFFSET` output converter |
-| `queries.py` | All SQL for the app, kept in one place |
-| `index.html` | SPA shell — loads React + Babel from a CDN, no build step |
-| `app.js` | React app (JSX, transpiled in-browser) |
-| `styles.css` | App styling |
+| `backend/main.py` | FastAPI app — route definitions, CORS, centralised error handling |
+| `backend/db.py` | pyodbc connection helper, incl. a `DATETIMEOFFSET` output converter |
+| `backend/queries.py` | All SQL for the app, kept in one place |
+| `backend/neo4j_sync.py` | Loads players, teams, drafts and schools into a Neo4j graph |
+| `backend/graph_db.py`, `graph_queries.py`, `game_connections.py` | Neo4j connection, Cypher and rules for the Connections feature |
+| `frontend/index.html` | SPA shell — loads React + Babel from a CDN, no build step |
+| `frontend/app.js` | React app (JSX, transpiled in-browser) |
+| `frontend/styles.css` | App styling |
+| `run_mlb_explorer.bat` | Starts the API (port 8001) and the web app (port 5500) |
+| `NEO4J.md` | Neo4j: what it is, download, install, setup, and the Connections feature |
 
-Run the API with `uvicorn main:app --reload --port 8000`, then serve the
-frontend folder (e.g. `python -m http.server 5500`) and open it in a browser.
-See [`mlb_app/README.md`](mlb_app/README.md) for details.
+**Connections:** on a game's box score, each player's **Connections**
+button lists the other players in that game who share a birthplace, a
+team, a high school or a college with them, from a
+[Neo4j](https://neo4j.com/docs/getting-started/get-started-with-neo4j/)
+graph. Setup: [`mlb_app/NEO4J.md`](mlb_app/NEO4J.md).
+
+Run `mlb_app/run_mlb_explorer.bat`, or start the API from `backend/` with
+`uvicorn main:app --reload --port 8001` and serve `frontend/` with
+`python -m http.server 5500`. See [`mlb_app/README.md`](mlb_app/README.md).
 
 ## Architecture
 
@@ -124,6 +134,7 @@ mlb_agent.py                     ← post-run review (run_agent(run_id))
       │                                 (tested by cube_test_runner.py)
       ▼
 mlb_app  (FastAPI + React)       ← browses the silver schema in a web UI
+  └── Neo4j graph                ← player connections (built by neo4j_sync.py)
 mlb_ai   (FastAPI + Ollama)      ← answers questions in plain English via Cube
 ```
 
@@ -166,11 +177,18 @@ python cube_test_runner.py --cubes-dir model\cubes --env-file .env
 
 # ── 6. Browse the data (web app) ─────────────────────────────
 cd ../mlb_app
-pip install -r requirements.txt
-uvicorn main:app --reload --port 8000
-# in a second terminal, from the same folder:
+pip install -r backend/requirements.txt
+cd backend
+uvicorn main:app --reload --port 8001
+# in a second terminal, from mlb_app/frontend:
 python -m http.server 5500
 # open http://localhost:5500
+
+# ── 7. Optional: player connections (Neo4j) ──────────────────
+# Install Neo4j Desktop and create a database (mlb_app/NEO4J.md), then:
+cd mlb_app/backend
+copy .env.example .env         # set NEO4J_PASSWORD
+python neo4j_sync.py
 ```
 
 ## Requirements
@@ -182,6 +200,7 @@ python -m http.server 5500
 - dbt-sqlserver — `pip install dbt-sqlserver`
 - dbt-utils — installed automatically via `dbt deps` from `packages.yml`
 - Cube (cube.dev) — for the semantic layer, run with Docker or Node.js; see `mlb-semantic-layer/README.md`
+- Neo4j Desktop 2.x — optional, for `mlb_app`'s Connections feature; see `mlb_app/NEO4J.md`
 
 ## Configuration
 
@@ -208,7 +227,7 @@ mlb_dlt/
 ├── ETLMonitor/                   # ETL health monitor (+ ai_anomaly.py)
 ├── mlb_agent/                    # Post-run agent called by pipeline.py
 ├── mlb-semantic-layer/           # Cube semantic layer + cube_test_runner.py
-├── mlb_app/                      # FastAPI + React web app for browsing the warehouse
+├── mlb_app/                      # FastAPI + React web app (+ Neo4j Connections, NEO4J.md)
 ├── mlb_ai/                       # Natural-language questions → Cube (app.py, client.py)
 ├── data_quality_tutorial/        # Data Quality Tutorial using DBT (slide deck)
 ├── SQL_ENV/                      # env.example: settings for the Python programs
