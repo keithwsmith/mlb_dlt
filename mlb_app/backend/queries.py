@@ -699,3 +699,20 @@ PLAYER_MATCHUPS_AS_PITCHER = _player_matchups_sql("pitcher")
 # should show. Stubbed as empty placeholders below (see main.py) so the
 # nav is complete and the app runs; tell me what each should display and
 # I'll fill these in for real.
+
+# ---------------------------------------------------------------------------
+# Game roster for the Connections popup (connections themselves come from
+# Neo4j -- see graph_queries.py). Everyone in the game's box score, one row
+# per player, with the team they're on in THIS game.
+# ---------------------------------------------------------------------------
+
+GAME_ROSTER = """
+    SELECT player_id,
+           MAX(player_name)          AS player_name,
+           MAX(team_id)              AS team_id,
+           MAX(team_name)            AS team_name,
+           MAX(CAST(is_home AS INT)) AS is_home
+    FROM silver.dim_player_stats
+    WHERE game_pk = ?
+    GROUP BY player_id
+"""

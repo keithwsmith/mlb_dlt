@@ -6,6 +6,7 @@ Natural-language questions over the MLB data warehouse: a FastAPI app (app.py) t
 
 - `.gitignore`
 - `agentic_tools.py`
+- `all_questions.json`
 - `app.py`
 - `app_py_technical_reference.docx`
 - `ba.json`
@@ -22,6 +23,9 @@ Natural-language questions over the MLB data warehouse: a FastAPI app (app.py) t
 - `INTEGRATION_GUIDE.md`
 - `MLB_AI_QUICK_START.txt`
 - `new.jsonl`
+- `new_failed.json`
+- `new_questions.json`
+- `new_stress_questions.json`
 - `player_stats_advanced.json`
 - `prepare_training_data.py`
 - `question5.json`
@@ -32,9 +36,12 @@ Natural-language questions over the MLB data warehouse: a FastAPI app (app.py) t
 - `questions3.json`
 - `questions4.json`
 - `requirements_train_lora.txt`
+- `stress_questions.json`
 - `team_questions.json`
 - `test_draft_json_live.py`
+- `test_fixes.py`
 - `train_lora.py`
+- `verified_queries.json`
 
 ## Usage
 
@@ -77,4 +84,4 @@ ollama pull qwen2.5-coder:7b
 [mlb_dlt](https://github.com/keithwsmith/mlb_dlt.git) — MLB Stats API → SQL Server data warehouse
 
 ---
-*Generated 2026-12-04*
+*Generated 2026-12-18*

@@ -3,32 +3,60 @@ DB connection helper for the MLB app.
 
 Uses the same SQL Server instance as mlb_load.py, but reads/writes are
 scoped to the `silver` schema (plus `dw.mlbplayers` for player bios,
-per the spec). Connection string mirrors DW_CONNECTION_STRING from
-mlb_load.py — update here if credentials ever change, no need to touch
-every query file.
+per the spec). Connection settings (MSSQL_*) come from the shared .env
+file, the same way pipeline.py reads them -- nothing is hard-coded here.
 """
+import os
 import struct
 import datetime
 import pyodbc
 from contextlib import contextmanager
 
-CONNECTION_STRING = (
-    "DRIVER={ODBC Driver 17 for SQL Server};"
-    "SERVER=KEITH-PERSONAL;"
-    "DATABASE=dlt;"
-    "UID=sa;"
-    "PWD=pass0123;"
-    "TrustServerCertificate=yes;"
-)
-# CONNECTION_STRING = (
-    # "DRIVER={ODBC Driver 17 for SQL Server};"
-    # "SERVER=KEITH-PERSONAL;"
-    # "DATABASE=dlt;"
-    # "username=sa;"
-    # "password=pass0123;"
-    # "Trusted_Connection=yes;"
-    # "trust_server_certificate=true;"
-# )
+# ----------------------------------------------------------
+# Connection settings come from a .env file (never hard-coded).
+# Same pattern as pipeline.py and lineage_builder.py: one shared .env in
+# SQL_ENV serves every project. Set DOTENV_PATH to point at a specific
+# file instead.
+# Requires: pip install python-dotenv
+# ----------------------------------------------------------
+from dotenv import load_dotenv, find_dotenv
+
+#load_dotenv(os.environ.get("DOTENV_PATH") or find_dotenv(usecwd=False))
+load_dotenv(os.environ.get("DOTENV_PATH") or r"C:\Users\Keith\PycharmProjects\SQL_ENV\.env")
+
+
+def _env(name: str, default: str = None, required: bool = False) -> str:
+    value = os.environ.get(name, default)
+    if required and not value:
+        raise RuntimeError(
+            f"{name} is not set. Add it to your .env file (see .env.template)."
+        )
+    return value
+
+
+MSSQL_DRIVER   = _env("MSSQL_DRIVER", "ODBC Driver 17 for SQL Server")
+MSSQL_SERVER   = _env("MSSQL_SERVER", required=True)
+MSSQL_DATABASE = _env("MSSQL_DATABASE", required=True)
+MSSQL_TRUSTED  = _env("MSSQL_TRUSTED_CONNECTION", "no").strip().lower() in ("yes", "true", "1")
+MSSQL_USERNAME = _env("MSSQL_USERNAME", required=not MSSQL_TRUSTED)
+MSSQL_PASSWORD = _env("MSSQL_PASSWORD", required=not MSSQL_TRUSTED)
+MSSQL_TRUST_CERT = _env("MSSQL_TRUST_SERVER_CERTIFICATE", "yes")
+
+# Keys become "key=value" pairs in the ODBC connection string.
+DB_CONNECTION = {
+    "driver":   "{" + MSSQL_DRIVER + "}",
+    "server":   MSSQL_SERVER,
+    "database": MSSQL_DATABASE,
+    "TrustServerCertificate": MSSQL_TRUST_CERT,
+}
+if MSSQL_TRUSTED:
+    DB_CONNECTION["trusted_connection"] = "yes"
+else:
+    DB_CONNECTION["uid"] = MSSQL_USERNAME
+    DB_CONNECTION["pwd"] = MSSQL_PASSWORD
+
+CONNECTION_STRING = ";".join(f"{k}={v}" for k, v in DB_CONNECTION.items())
+
 
 # pyodbc has no native support for SQL Server's DATETIMEOFFSET type (used by
 # columns like silver.dim_game_details.first_pitch). Without this converter,

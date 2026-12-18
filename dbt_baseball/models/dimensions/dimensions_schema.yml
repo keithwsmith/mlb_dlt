@@ -1512,7 +1512,7 @@ models:
         tests:
           - not_null
           - accepted_values:
-              values: ['MLB', 'AAA', 'AA', 'High-A', 'Single-A', 'Rookie']
+              values: ['MLB', 'AAA', 'AA', 'High-A', 'Single-A', 'Rookie','International Baseba','Independent Leagues','Short-Season A','Winter Leagues']
 
       - name: affiliate_team_id
         description: "Minor league club for minor league versions (dw.milb_players.current_team_id). NULL for MLB versions; team_id holds the MLB organization in both cases."

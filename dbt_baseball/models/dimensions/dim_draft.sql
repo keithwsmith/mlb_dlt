@@ -120,11 +120,19 @@ dim_draft as (
 
         -- Player's LATEST draft year (from his profile), kept as an int.
         -- Not the year of this pick -- use draft_year for that.
-        try_cast(person__draft_year as int)                 as person_draft_year,
+        -- When the profile has no draft year, falls back to this pick's year.
+        coalesce(
+            try_cast(person__draft_year as int),
+            try_cast([year] as int)
+        )                                                   as person_draft_year,
 
         -- 1 when this pick is the player's latest draft (usually the one
         -- he signed from). Filter on this for one row per player.
-        case when try_cast([year] as int) = try_cast(person__draft_year as int)
+        -- Uses the same fallback as person_draft_year, so a player with no
+        -- profile draft year gets 1 on every one of his picks.
+        case when try_cast([year] as int) = coalesce(
+                      try_cast(person__draft_year as int),
+                      try_cast([year] as int))
              then 1 else 0 end                              as is_latest_draft,
 
         -- ── Player position ─────────────────────────────────────────────

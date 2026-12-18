@@ -3,7 +3,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 import queries
+import graph_queries
+import game_connections
 from db import run_query, run_query_one
+from graph_db import GraphUnavailable, close_driver, run_graph, run_graph_one
 
 app = FastAPI(title="MLB Explorer API")
 
@@ -27,6 +30,19 @@ app.add_middleware(
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(request, exc):
     return JSONResponse(status_code=500, content={"detail": str(exc)})
+
+
+# Neo4j not running / not configured -> 503 with a readable message for the
+# Connections popup. FastAPI picks this over the catch-all handler above
+# because GraphUnavailable is the more specific exception class.
+@app.exception_handler(GraphUnavailable)
+async def graph_unavailable_handler(request, exc):
+    return JSONResponse(status_code=503, content={"detail": str(exc), "graph_unavailable": True})
+
+
+@app.on_event("shutdown")
+def _close_graph_driver():
+    close_driver()
 
 
 def not_found(what: str):
@@ -106,6 +122,29 @@ def get_game_players(game_pk: int):
 @app.get("/api/games/{game_pk}/players-stats")
 def get_game_players_stats(game_pk: int):
     return run_query(queries.GAME_PLAYERS_STATS, (game_pk,))
+
+
+@app.get("/api/games/{game_pk}/players/{player_id}/connections")
+def get_game_player_connections(game_pk: int, player_id: int):
+    """Other players on this game's roster who share a birthplace, a team,
+    a high school or a college with player_id. Roster from SQL Server,
+    connections from Neo4j (built by neo4j_sync.py). Rules: game_connections.py."""
+    roster = run_query(queries.GAME_ROSTER, (game_pk,))
+    me = next((r for r in roster if int(r["player_id"]) == player_id), None)
+    if not me:
+        not_found("Player in this game's box score")
+    others = [r for r in roster if int(r["player_id"]) != player_id]
+
+    player = run_graph_one(graph_queries.PLAYER_BIRTHPLACE, player_id=player_id)
+    rows = []
+    if player and others:
+        rows = run_graph(
+            graph_queries.GAME_ROSTER_CONNECTIONS,
+            player_id=player_id,
+            my_team=me["team_id"],
+            roster=[{"id": int(r["player_id"]), "team_id": r["team_id"]} for r in others],
+        )
+    return game_connections.build(player, me, others, rows)
 
 
 @app.get("/api/games/{game_pk}/team-records")

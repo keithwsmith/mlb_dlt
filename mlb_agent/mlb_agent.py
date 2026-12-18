@@ -71,44 +71,84 @@ import yaml
 #   "STANDALONE_<timestamp>" run_id.
 #
 # EXTERNAL DEPENDENCIES / SIDE EFFECTS
-#   - SQL Server via pyodbc, using the hardcoded DB_CONNECTION credentials
-#     below (server 10.0.0.54, database `dlt`, sa login).
+#   - SQL Server via pyodbc. Connection settings (MSSQL_*) are read from
+#     the shared .env file (SQL_ENV\.env, or DOTENV_PATH), the same way
+#     pipeline.py and lineage_builder.py read them.
 #   - Anthropic API (api.anthropic.com/v1/messages, model claude-sonnet-4-6)
-#     via requests, authenticated with ANTHROPIC_API_KEY from the environment.
+#     via requests, authenticated with ANTHROPIC_API_KEY from the environment
+#     or the same .env file.
 #     If that env var is unset, ask_claude() returns a placeholder string
 #     instead of failing.
 #   - Local filesystem: reads the dlt schema YAML at DLT_SCHEMA_FILE, writes
 #     HTML reports to REPORTS_DIR (created if missing).
 #
-# SECURITY NOTE
-#   DB_CONNECTION currently hardcodes a `sa` username and plaintext password
-#   in source. Unlike the Anthropic key, this isn't pulled from an environment
-#   variable/secret store, so anyone with read access to this file has DB
-#   credentials. Worth moving to env vars or a secrets manager, consistent
-#   with how ANTHROPIC_API_KEY is already handled.
+# CONFIGURATION
+#   No credentials live in this file. Required .env settings:
+#     MSSQL_SERVER, MSSQL_DATABASE, and MSSQL_USERNAME / MSSQL_PASSWORD
+#     (or MSSQL_TRUSTED_CONNECTION=yes for Windows Authentication).
+#   Optional: MSSQL_DRIVER, MSSQL_TRUST_SERVER_CERTIFICATE, ANTHROPIC_API_KEY,
+#     MLB_REPORTS_DIR, DLT_SCHEMA_FILE.
 # ==========================================================
 
 # ==========================================================
 # CONFIG — matches pipeline.py
 # ==========================================================
-DB_CONNECTION = {
-    "driver":   "{ODBC Driver 17 for SQL Server}",
-    "server":   "KEITH-PERSONAL",
-    "database": "dlt",
-    "uid":      "sa",
-    "pwd":      "pass0123",
-}
+# ----------------------------------------------------------
+# Connection settings come from a .env file (never hard-coded).
+# Same pattern as pipeline.py and lineage_builder.py: one shared .env in
+# SQL_ENV serves every project. Set DOTENV_PATH to point at a specific
+# file instead.
+# Requires: pip install python-dotenv
+# ----------------------------------------------------------
+from dotenv import load_dotenv, find_dotenv
 
-REPORTS_DIR       = r"C:\data\mlb\reports"
+#load_dotenv(os.environ.get("DOTENV_PATH") or find_dotenv(usecwd=False))
+load_dotenv(os.environ.get("DOTENV_PATH") or r"C:\Users\Keith\PycharmProjects\SQL_ENV\.env")
+
+
+def _env(name: str, default: str = None, required: bool = False) -> str:
+    value = os.environ.get(name, default)
+    if required and not value:
+        raise RuntimeError(
+            f"{name} is not set. Add it to your .env file (see .env.template)."
+        )
+    return value
+
+
+MSSQL_DRIVER   = _env("MSSQL_DRIVER", "ODBC Driver 17 for SQL Server")
+MSSQL_SERVER   = _env("MSSQL_SERVER", required=True)
+MSSQL_DATABASE = _env("MSSQL_DATABASE", required=True)
+MSSQL_TRUSTED  = _env("MSSQL_TRUSTED_CONNECTION", "no").strip().lower() in ("yes", "true", "1")
+MSSQL_USERNAME = _env("MSSQL_USERNAME", required=not MSSQL_TRUSTED)
+MSSQL_PASSWORD = _env("MSSQL_PASSWORD", required=not MSSQL_TRUSTED)
+MSSQL_TRUST_CERT = _env("MSSQL_TRUST_SERVER_CERTIFICATE", "yes")
+
+# Keys become "key=value" pairs in the ODBC connection string.
+DB_CONNECTION = {
+    "driver":   "{" + MSSQL_DRIVER + "}",
+    "server":   MSSQL_SERVER,
+    "database": MSSQL_DATABASE,
+    "TrustServerCertificate": MSSQL_TRUST_CERT,
+}
+if MSSQL_TRUSTED:
+    DB_CONNECTION["trusted_connection"] = "yes"
+else:
+    DB_CONNECTION["uid"] = MSSQL_USERNAME
+    DB_CONNECTION["pwd"] = MSSQL_PASSWORD
+
+REPORTS_DIR       = _env("MLB_REPORTS_DIR", r"C:\data\mlb\reports")
 DLT_SCHEMA        = "dw"
 DBT_SCHEMA        = "silver"
 BASE_URL          = "https://statsapi.mlb.com/api/v1/"
 ANTHROPIC_API_URL = "https://api.anthropic.com/v1/messages"
-ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
+ANTHROPIC_API_KEY = _env("ANTHROPIC_API_KEY", "")
 
 # Path to dlt's saved schema JSON file.
 # dlt writes this after every pipeline run.
-DLT_SCHEMA_FILE = r"C:\Users\Keith\PycharmProjects\mlb_dlt\schemas\export\mlb_full_stats.schema.yaml"
+DLT_SCHEMA_FILE = _env(
+    "DLT_SCHEMA_FILE",
+    r"C:\Users\Keith\PycharmProjects\mlb_dlt\schemas\export\mlb_full_stats.schema.yaml",
+)
 
 # dlt internal metadata columns added to every table — not MLB data fields
 DLT_META_COLUMNS = {

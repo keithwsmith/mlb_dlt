@@ -35,13 +35,13 @@ models:
         tests:
           - not_null
           - accepted_values:
-              values: [11, 12, 13, 14, 16]
+              values: [11, 12, 13, 14, 16, 17, 23,51, 509,6005]
       - name: level
         description: Level name from COACH_SPORT_IDS in mlb_load.py.
         tests:
           - not_null
           - accepted_values:
-              values: ['AAA', 'AA', 'High-A', 'Single-A', 'Rookie']
+                values: ['MLB', 'AAA', 'AA', 'High-A', 'Single-A', 'Rookie','International Baseball','International Baseball (18U)','International Baseball (amateur)','International Baseba','Independent Leagues','Short-Season A','Winter Leagues']
       - name: team_id
         description: >
           MLB parent organization of the affiliate (parent_org_id). Same

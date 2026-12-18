@@ -18,6 +18,13 @@
     People come from MLB's own registry (/api/v1/people), not from the award
     table itself, so the award relationships test still catches an id MLB
     doesn't know.
+
+    Birthplace and education come from people_details. education_json holds
+    MLB's education object:
+        {"highschools": [{"name": "...", "city": "...", "state": "..."}],
+         "colleges":    [{"name": "...", "city": "...", "state": "..."}]}
+    A person can list several schools, so the first high school and first
+    college get their own columns, and *_names lists every school.
 #}
 
 with players as (
@@ -78,6 +85,28 @@ rolled_up as (
         max(in_people_registry) as in_people_registry
     from combined
     group by person_id
+),
+
+-- One row per id from people_details (newest dlt load wins), so the join
+-- below can never multiply a person. Invalid / empty JSON becomes NULL.
+people as (
+    select
+        id,
+        birth_date,
+        birth_city,
+        birth_state_province,
+        birth_country,
+        death_date,
+        mlb_debut_date,
+        case when isjson(education_json) = 1 then education_json end as education_json
+    from (
+        select
+            pd.*,
+            row_number() over (partition by pd.id order by pd._dlt_load_id desc) as rn
+        from {{ source('dw', 'people_details') }} pd
+        where pd.id is not null
+    ) x
+    where rn = 1
 )
 
 select
@@ -94,10 +123,35 @@ select
         when r.is_player  = 1 then 'Player'
         else 'Other'
     end                                                       as person_type,
-    pd.birth_date,
-    pd.birth_country,
-    pd.death_date,
-    pd.mlb_debut_date
+
+    -- birthplace
+    p.birth_date,
+    p.birth_city,
+    p.birth_state_province,
+    p.birth_country,
+    p.death_date,
+    p.mlb_debut_date,
+
+    -- education: first high school
+    json_value(p.education_json, '$.highschools[0].name')  as high_school_name,
+    json_value(p.education_json, '$.highschools[0].city')  as high_school_city,
+    json_value(p.education_json, '$.highschools[0].state') as high_school_state,
+
+    -- education: first college
+    json_value(p.education_json, '$.colleges[0].name')     as college_name,
+    json_value(p.education_json, '$.colleges[0].city')     as college_city,
+    json_value(p.education_json, '$.colleges[0].state')    as college_state,
+
+    -- education: every school, for people who list more than one
+    (select count(*)
+       from openjson(p.education_json, '$.highschools'))   as high_school_count,
+    (select string_agg(json_value(hs.value, '$.name'), '; ')
+       from openjson(p.education_json, '$.highschools') hs) as high_school_names,
+    (select count(*)
+       from openjson(p.education_json, '$.colleges'))      as college_count,
+    (select string_agg(json_value(c.value, '$.name'), '; ')
+       from openjson(p.education_json, '$.colleges') c)    as college_names
+
 from rolled_up r
-left join {{ source('dw', 'people_details') }} pd
-    on pd.id = r.person_id
+left join people p
+    on p.id = r.person_id

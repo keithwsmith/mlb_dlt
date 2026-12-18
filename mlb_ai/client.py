@@ -29,6 +29,7 @@ CONNECT_BACKOFF = 5             # seconds between those attempts
 MAX_CONSECUTIVE_DOWN = 3        # stop the batch after this many "server/LLM down" failures in a row
 CACHE_FOLDER    = "query_cache"
 RESULTS_FOLDER  = "query_results"
+MD_MAX_ROWS = 25          # rows shown per question in the results .md file
 LOG_FOLDER      = "logs"
 QUESTIONS_FILE  = "questions.json"   # default questions file
 EXAMPLES_FILE   = "examples.json"    # examples / test file
@@ -572,7 +573,7 @@ class MLBQueryClient:
                 result = QueryResult(
                     question=question, sql="", rows=[],
                     source="error",
-                    time_llm=0, time_db=0, time_total=total_time,
+                    time_llm=0, time_db=0, time_total=data.get("time_total", total_time),
                     error=data["error"]
                 )
                 logger.error(f"Query error: {data['error']}")
@@ -809,8 +810,12 @@ class MLBQueryClient:
         try:
             response = requests.get(f"{self.server_url}/examples", timeout=5)
             data     = response.json()
-            logger.info(f"Retrieved {data['count']} examples from server")
-            return data.get("questions", [])
+            logger.info(f"Retrieved {data.get('count', 0)} examples from server")
+            # The server returns {"count", "file", "examples": [{"question", "topic", "query"}, ...]};
+            # this read a "questions" key that doesn't exist, so --list-examples always showed "(none)".
+            if data.get("questions"):
+                return list(data["questions"])
+            return [e.get("question", "") for e in data.get("examples", []) if isinstance(e, dict)]
         except Exception as e:
             logger.error(f"Could not retrieve examples: {e}")
             return []
@@ -934,10 +939,12 @@ class ResultExporter:
                     f.write(f"**Rows**: {result.row_count}\n\n")
                     for w in result.warnings:
                         f.write(f"**Warning**: {w}\n\n")
-                    if result.rows and len(result.rows) <= 10:
+                    if result.rows:   # answers with more than 10 rows used to show nothing here
                         f.write("**Results**:\n```\n")
-                        for row in result.rows:
+                        for row in result.rows[:MD_MAX_ROWS]:
                             f.write(f"{row}\n")
+                        if len(result.rows) > MD_MAX_ROWS:
+                            f.write(f"... ({len(result.rows) - MD_MAX_ROWS} more rows)\n")
                         f.write("```\n\n")
 
                 f.write(
@@ -1228,17 +1235,20 @@ def tag_select(sql: str, label: str, column: str = "question_no") -> str:
     for st, en, rep in reversed(edits):
         sql = sql[:st] + rep + sql[en:]
 
-    pos = words[k0][2]
     mod = re.compile(
         r"\s+(?:DISTINCT|ALL)\b"
         r"|\s+TOP\s*(?:\(\s*[^)]*\)|\d+)(?:\s+PERCENT)?(?:\s+WITH\s+TIES)?",
         re.IGNORECASE)
-    while True:
-        m = mod.match(sql, pos)
-        if not m:
-            break
-        pos = m.end()
-    return f"{sql[:pos]}\n  '{lit}' AS {column},{sql[pos:]}"
+    # Every part of a top-level UNION needs the extra column, or the column counts differ.
+    for k in reversed(sel):
+        pos = words[k][2]
+        while True:
+            m = mod.match(sql, pos)
+            if not m:
+                break
+            pos = m.end()
+        sql = f"{sql[:pos]}\n  '{lit}' AS {column},{sql[pos:]}"
+    return sql
 
 
 def load_results_file(filepath: str) -> List[QueryResult]:

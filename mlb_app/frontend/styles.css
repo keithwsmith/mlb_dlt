@@ -551,3 +551,103 @@ button, select { font-family: inherit; }
   .field select { min-width: 150px; }
   .game-detail-grid { grid-template-columns: 1fr; }
 }
+/* ---------- Connections popup (game roster) ---------- */
+
+.conn-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 4px 0 14px;
+}
+
+.conn-filter {
+  background: none;
+  border: 1px solid var(--border);
+  color: var(--text-dim);
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  padding: 6px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.conn-filter .num { color: var(--text); margin-left: 4px; }
+.conn-filter:hover:not(:disabled) { color: var(--text); border-color: var(--text-dim); }
+.conn-filter.active { color: var(--bg); background: var(--gold); border-color: var(--gold); }
+.conn-filter.active .num { color: var(--bg); }
+.conn-filter:disabled { opacity: 0.4; cursor: default; }
+.conn-filter:focus-visible { outline: 2px solid var(--gold); outline-offset: 1px; }
+
+.conn-list { list-style: none; margin: 0; padding: 0; }
+
+.conn-person {
+  border-top: 1px solid var(--border);
+  padding: 12px 2px;
+}
+
+.conn-person-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.conn-name {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--text);
+  font-family: var(--body);
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+}
+
+.conn-name:hover { color: var(--gold); text-decoration: underline; text-underline-offset: 3px; }
+.conn-name:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+
+.conn-side {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
+.conn-side.same { color: var(--gold-dim); }
+
+.conn-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+
+.conn-chip {
+  font-size: 12.5px;
+  padding: 4px 9px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  border-left-width: 3px;
+  background: var(--panel-alt);
+  color: var(--text);
+}
+
+.conn-chip.conn-birth   { border-left-color: #C98F5B; }
+.conn-chip.conn-team    { border-left-color: #6FA77F; }
+.conn-chip.conn-hs      { border-left-color: #7FA6C9; }
+.conn-chip.conn-college { border-left-color: #A98BC9; }
+
+.setup-steps {
+  margin: 0;
+  padding-left: 20px;
+  line-height: 1.9;
+  font-size: 13.5px;
+}
+
+.setup-steps code, .error-state code {
+  font-family: var(--mono);
+  font-size: 12px;
+  background: var(--panel-alt);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 1px 5px;
+}

@@ -122,6 +122,112 @@ function PlayerTransactionsModal({ playerId, playerName, onClose }) {
   );
 }
 
+// --- Connections popup ---------------------------------------------------
+// Other players on THIS game's roster who share a birthplace, a team, a high
+// school or a college with the selected player. Data: Neo4j via
+// /games/{game_pk}/players/{id}/connections (rules in backend/game_connections.py).
+
+const CONN_KIND_CLASS = { birthplace: "conn-birth", teams: "conn-team", high_school: "conn-hs", college: "conn-college" };
+
+// Messages from backend/graph_db.py when Neo4j is off or not set up.
+const isGraphDown = (msg) => /Can't reach Neo4j|Neo4j rejected|NEO4J_PASSWORD isn't set/.test(msg || "");
+
+function GraphSetupHelp({ message }) {
+  return (
+    <div>
+      <div className="error-state" style={{ marginBottom: 12 }}>{message}</div>
+      <ol className="setup-steps">
+        <li>Open Neo4j Desktop and start your database.</li>
+        <li>Put its password in <code>backend/.env</code> as <code>NEO4J_PASSWORD=...</code> (copy <code>.env.example</code>).</li>
+        <li>Load the data if you haven't: <code>cd backend</code>, then <code>python neo4j_sync.py</code>.</li>
+        <li>Restart the API (re-run <code>run_mlb_explorer.bat</code>) and try again.</li>
+      </ol>
+    </div>
+  );
+}
+
+function PlayerConnectionsModal({ playerId, playerName, gamePk, onClose }) {
+  // A stack lets you click through to a connected player and come back.
+  const [stack, setStack] = useState([{ id: playerId, name: playerName }]);
+  const [kind, setKind] = useState(""); // "" = all kinds
+  const current = stack[stack.length - 1];
+  const conn = useApi(`/games/${gamePk}/players/${current.id}/connections`);
+  useEffect(() => { setKind(""); }, [current.id]);
+
+  const data = conn.data;
+  const people = (data?.people || []).filter((p) => !kind || p.kinds.includes(kind));
+  const name = data?.player?.full_name || current.name || `Player ${current.id}`;
+
+  const open = (p) => setStack((s) => [...s, { id: p.player_id, name: p.full_name }]);
+  const back = () => setStack((s) => s.slice(0, -1));
+
+  let body;
+  if (conn.loading) body = <Loading label="Looking for connections…" />;
+  else if (conn.error) body = isGraphDown(conn.error) ? <GraphSetupHelp message={conn.error} /> : <ErrorBox message={conn.error} />;
+  else if (!data.player.in_graph) {
+    body = <EmptyState label={`${name} isn't in the graph yet. Re-run neo4j_sync.py to load them.`} />;
+  } else {
+    body = (
+      <>
+        <p className="matchup-note">
+          {data.player.team_name ? `${data.player.team_name} · ` : ""}
+          {data.player.birthplace ? `Born ${data.player.birthplace} · ` : ""}
+          Compared with the {data.roster_size} other player{data.roster_size === 1 ? "" : "s"} in this game.
+          {data.not_in_graph > 0 && ` ${data.not_in_graph} of them aren't in the graph yet (re-run neo4j_sync.py).`}
+        </p>
+
+        <div className="conn-filters" role="group" aria-label="Filter by connection type">
+          <button className={"conn-filter" + (!kind ? " active" : "")} onClick={() => setKind("")}>
+            All <span className="num">{data.people.length}</span>
+          </button>
+          {data.kinds.map((k) => (
+            <button key={k.kind} disabled={!k.count}
+              className={"conn-filter " + CONN_KIND_CLASS[k.kind] + (kind === k.kind ? " active" : "")}
+              onClick={() => setKind(kind === k.kind ? "" : k.kind)}>
+              {k.label} <span className="num">{k.count}</span>
+            </button>
+          ))}
+        </div>
+
+        {!people.length ? (
+          <EmptyState label={kind
+            ? "No one in this game shares that with " + name + "."
+            : "No one else in this game shares a birthplace, team, high school or college with " + name + "."} />
+        ) : (
+          <ul className="conn-list">
+            {people.map((p) => (
+              <li key={p.player_id} className="conn-person">
+                <div className="conn-person-head">
+                  <button className="conn-name" onClick={() => open(p)} title="See this player's connections">
+                    {p.full_name}
+                  </button>
+                  <span className={"conn-side" + (p.same_team ? " same" : "")}>
+                    {p.same_team ? "Same team" : "Opponent"}{p.team_name ? ` · ${p.team_name}` : ""}
+                  </span>
+                </div>
+                <div className="conn-chips">
+                  {p.connections.filter((c) => !kind || c.kind === kind).map((c, i) => (
+                    <span key={i} className={"conn-chip " + CONN_KIND_CLASS[c.kind]}>{c.label}</span>
+                  ))}
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </>
+    );
+  }
+
+  return (
+    <Modal title={`${name} — Connections in this game`} onClose={onClose}>
+      {stack.length > 1 && (
+        <button className="back-link" onClick={back}>Back to {stack[stack.length - 2].name || "previous player"}</button>
+      )}
+      {body}
+    </Modal>
+  );
+}
+
 // --- Matchup popup -------------------------------------------------------
 // Number formats for the matchup table. Rates and percentages arrive as
 // fractions (0.333, 0.245).
@@ -520,8 +626,9 @@ function StatsTable({ title, rows, columns, onRowClick }) {
 // passed straight through to the YTD and matchup endpoints so the backend
 // knows which side the player is on. includeTransactions and includeMatchup
 // are opt-in: the game box score (GamePlayersStats) shows Matchup, the
-// Players tab shows Transactions.
-function withActions(baseColumns, role, onAction, includeTransactions = false, includeMatchup = false) {
+// Players tab shows Transactions. includeConnections needs a game (the
+// popup compares against that game's roster).
+function withActions(baseColumns, role, onAction, includeTransactions = false, includeMatchup = false, includeConnections = false) {
   return [
     ...baseColumns,
     {
@@ -538,6 +645,9 @@ function withActions(baseColumns, role, onAction, includeTransactions = false, i
           {includeTransactions && (
             <button className="mini-btn" onClick={(e) => { e.stopPropagation(); onAction("transactions", r, role); }}>Transactions</button>
           )}
+          {includeConnections && (
+            <button className="mini-btn" onClick={(e) => { e.stopPropagation(); onAction("connections", r, role); }}>Connections</button>
+          )}
         </div>
       ),
     },
@@ -546,7 +656,7 @@ function withActions(baseColumns, role, onAction, includeTransactions = false, i
 
 function GamePlayersStats({ gamePk }) {
   const stats = useApi(`/games/${gamePk}/players-stats`);
-  const [modal, setModal] = useState(null); // {type: 'matchup'|'ytd'|'awards'|'draft', id, name, role}
+  const [modal, setModal] = useState(null); // {type: 'matchup'|'ytd'|'awards'|'draft'|'connections', id, name, role}
 
   if (stats.loading) return <Loading />;
   if (stats.error) return <ErrorBox message={stats.error} />;
@@ -569,13 +679,13 @@ function GamePlayersStats({ gamePk }) {
   return (
     <div>
       <StatsTable title={`${homeTeam} — Batting/Fielding`} rows={homeBatters}
-        columns={withActions(BATTER_FIELDER_COLUMNS, "batter", openModal, false, true)} />
+        columns={withActions(BATTER_FIELDER_COLUMNS, "batter", openModal, false, true, true)} />
       <StatsTable title={`${homeTeam} — Pitching`} rows={homePitchers}
-        columns={withActions(PITCHER_COLUMNS, "pitcher", openModal, false, true)} />
+        columns={withActions(PITCHER_COLUMNS, "pitcher", openModal, false, true, true)} />
       <StatsTable title={`${awayTeam} — Batting/Fielding`} rows={awayBatters}
-        columns={withActions(BATTER_FIELDER_COLUMNS, "batter", openModal, false, true)} />
+        columns={withActions(BATTER_FIELDER_COLUMNS, "batter", openModal, false, true, true)} />
       <StatsTable title={`${awayTeam} — Pitching`} rows={awayPitchers}
-        columns={withActions(PITCHER_COLUMNS, "pitcher", openModal, false, true)} />
+        columns={withActions(PITCHER_COLUMNS, "pitcher", openModal, false, true, true)} />
 
       {modal?.type === "matchup" && (
         <PlayerMatchupModal playerId={modal.id} playerName={modal.name} gamePk={gamePk} role={modal.role} onClose={() => setModal(null)} />
@@ -588,6 +698,9 @@ function GamePlayersStats({ gamePk }) {
       )}
       {modal?.type === "draft" && (
         <PlayerDraftModal playerId={modal.id} playerName={modal.name} onClose={() => setModal(null)} />
+      )}
+      {modal?.type === "connections" && (
+        <PlayerConnectionsModal playerId={modal.id} playerName={modal.name} gamePk={gamePk} onClose={() => setModal(null)} />
       )}
     </div>
   );
@@ -849,7 +962,7 @@ function PlayersView({ activeGamePk, onSelectPlayer }) {
           }
           return (
             <DataTable rows={shown}
-              columns={activeGamePk ? withActions(bioColumns, null, openModal, true) : bioColumns}
+              columns={activeGamePk ? withActions(bioColumns, null, openModal, true, false, true) : bioColumns}
               onRowClick={(p) => onSelectPlayer(idOf(p))} />
           );
         })()}
@@ -866,6 +979,9 @@ function PlayersView({ activeGamePk, onSelectPlayer }) {
       )}
       {activeGamePk && modal?.type === "transactions" && (
         <PlayerTransactionsModal playerId={modal.id} playerName={modal.name} onClose={() => setModal(null)} />
+      )}
+      {activeGamePk && modal?.type === "connections" && (
+        <PlayerConnectionsModal playerId={modal.id} playerName={modal.name} gamePk={activeGamePk} onClose={() => setModal(null)} />
       )}
     </div>
   );
