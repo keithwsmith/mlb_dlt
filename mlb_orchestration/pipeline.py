@@ -117,7 +117,7 @@ DIMENSION_MODELS = [
 ]
 intermediate = [
     "int_pitches_enriched","int_team_game_results","int_team_game_results_to_date","int_player_game_stats",
-    "int_team_game_box", "int_batter_pitcher_pa",
+    "int_team_game_box", "int_batter_pitcher_pa","int_pitch_abs_zone"
 ]
 # NOTE: `intermediate` above is informational only -- it is never iterated
 # anywhere in run_pipeline(). Actual execution/sequencing is driven entirely
@@ -127,7 +127,7 @@ intermediate = [
 # run -- int_team_game_results / int_team_game_results_to_date follow that
 # same established pattern below.
 MARTS = [
-    "mart_batter_game", "mart_matchups", "mart_pitcher_arsenal", "mart_pitcher_game"
+    "mart_batter_game", "mart_matchups", "mart_pitcher_arsenal", "mart_pitcher_game","mart_pitch_zone"
 ]
 
 FACT_MODEL_DEPENDENCIES = {
@@ -142,6 +142,7 @@ FACT_MODEL_DEPENDENCIES = {
     "fact_draft": ["dim_draft"],
     "fact_batted_balls": ["stg_play_events"],
     "int_pitches_enriched": ["stg_play_events", "dim_zone"],
+	
     # Standings chain -- NOT "fact_"-prefixed models, but placed here
     # (rather than MART_DEPENDENCIES) because run_all_facts() does
     # multi-round topological resolution and can handle
@@ -185,6 +186,7 @@ MART_DEPENDENCIES = {
     "mart_matchups": ["int_pitches_enriched", "fact_batted_balls"],
     "mart_pitcher_arsenal": ["int_pitches_enriched", "dim_pitch_type"],
     "mart_pitcher_game": ["int_pitches_enriched"],
+	"mart_pitch_zone": ["int_pitch_abs_zone", "fact_batted_balls"],
     # Safe here (rather than the fact stage) because dim_team_standings is
     # guaranteed fully complete by the start of the mart stage -- see note
     # in FACT_MODEL_DEPENDENCIES above.

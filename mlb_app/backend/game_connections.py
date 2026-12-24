@@ -11,6 +11,9 @@ that evidence into readable connections, so the rules live in one place:
                same state/province (+ country)
                same country -- only outside the USA, since "both born in
                the USA" would connect most of the roster
+  hometown     same rules, on home_city / home_state / home_country: where
+               the player lived when drafted (from dim_draft). Undrafted
+               players (most international signings) have no home town.
   teams        teammates: same club + affiliate with overlapping dates
                both played for a club in different years
                (a club both are on in THIS game only counts at its minor-
@@ -20,9 +23,10 @@ that evidence into readable connections, so the rules live in one place:
 """
 from __future__ import annotations
 
-KINDS = ("birthplace", "teams", "high_school", "college")
+KINDS = ("birthplace", "hometown", "teams", "high_school", "college")
 KIND_LABELS = {
     "birthplace": "Birthplace",
+    "hometown": "Home town",
     "teams": "Teams",
     "high_school": "High school",
     "college": "College",
@@ -39,20 +43,32 @@ def _place(*parts) -> str:
     return ", ".join(str(p) for p in parts if p not in (None, ""))
 
 
-def birthplace_match(a: dict, b: dict) -> dict | None:
-    city, state, country = (_norm(a.get(k)) for k in ("birth_city", "birth_state", "birth_country"))
-    b_city, b_state, b_country = (_norm(b.get(k)) for k in ("birth_city", "birth_state", "birth_country"))
+def _place_match(a: dict, b: dict, prefix: str, kind: str, verb: str) -> dict | None:
+    """City, else state/province, else (non-USA) country match on
+    <prefix>_city / <prefix>_state / <prefix>_country."""
+    keys = (f"{prefix}_city", f"{prefix}_state", f"{prefix}_country")
+    city, state, country = (_norm(a.get(k)) for k in keys)
+    b_city, b_state, b_country = (_norm(b.get(k)) for k in keys)
     same_country = country == b_country  # both blank counts as same here
 
     if city and city == b_city and state == b_state and same_country:
-        where = _place(a.get("birth_city"), a.get("birth_state"), a.get("birth_country"))
-        return {"kind": "birthplace", "strength": 3, "label": f"Both born in {where}"}
+        where = _place(*(a.get(k) for k in keys))
+        return {"kind": kind, "strength": 3, "label": f"{verb} {where}"}
     if state and state == b_state and same_country:
-        where = _place(a.get("birth_state"), a.get("birth_country"))
-        return {"kind": "birthplace", "strength": 2, "label": f"Both born in {where}"}
+        where = _place(a.get(keys[1]), a.get(keys[2]))
+        return {"kind": kind, "strength": 2, "label": f"{verb} {where}"}
     if country and country == b_country and country not in _USA:
-        return {"kind": "birthplace", "strength": 1, "label": f"Both born in {a.get('birth_country')}"}
+        return {"kind": kind, "strength": 1, "label": f"{verb} {a.get(keys[2])}"}
     return None
+
+
+def birthplace_match(a: dict, b: dict) -> dict | None:
+    return _place_match(a, b, "birth", "birthplace", "Both born in")
+
+
+def hometown_match(a: dict, b: dict) -> dict | None:
+    # "home town when drafted" -- dim_draft's home_city/state/country
+    return _place_match(a, b, "home", "hometown", "Both from")
 
 
 def _span(seasons: list[int]) -> str:
@@ -137,9 +153,9 @@ def build(player: dict, me: dict, roster: list[dict], graph_rows: list[dict]) ->
         found_ids.add(pid)
         r = by_id.get(pid, {})
         conns = []
-        bp = birthplace_match(player or {}, g)
-        if bp:
-            conns.append(bp)
+        for match in (birthplace_match(player or {}, g), hometown_match(player or {}, g)):
+            if match:
+                conns.append(match)
         conns += team_matches(g.get("together"), g.get("shared_clubs"))
         conns += school_matches(g.get("schools"))
         if not conns:
@@ -151,6 +167,7 @@ def build(player: dict, me: dict, roster: list[dict], graph_rows: list[dict]) ->
             "team_name": r.get("team_name"),
             "same_team": r.get("team_id") == me.get("team_id"),
             "birthplace": _place(g.get("birth_city"), g.get("birth_state"), g.get("birth_country")) or None,
+            "hometown": _place(g.get("home_city"), g.get("home_state"), g.get("home_country")) or None,
             "kinds": sorted({c["kind"] for c in conns}, key=KINDS.index),
             "score": sum(c["strength"] for c in conns),
             "connections": [{"kind": c["kind"], "label": c["label"]} for c in conns],
@@ -164,6 +181,8 @@ def build(player: dict, me: dict, roster: list[dict], graph_rows: list[dict]) ->
             "full_name": (player or {}).get("full_name") or me.get("player_name"),
             "team_name": me.get("team_name"),
             "birthplace": (_place(*[player.get(k) for k in ("birth_city", "birth_state", "birth_country")]) or None)
+            if player else None,
+            "hometown": (_place(*[player.get(k) for k in ("home_city", "home_state", "home_country")]) or None)
             if player else None,
             "in_graph": player is not None,
         },

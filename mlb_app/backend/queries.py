@@ -716,3 +716,77 @@ GAME_ROSTER = """
     WHERE game_pk = ?
     GROUP BY player_id
 """
+
+# ---------------------------------------------------------------------------
+# Pitches popup (strike zone) on the game page
+# ---------------------------------------------------------------------------
+# Every pitch a player threw (role=pitcher) or saw (role=batter) in one game,
+# with the batter's ABS zone, where the pitch crossed the plate, the call and
+# the at-bat result. One row per pitch from silver.mart_pitch_zone (built by
+# dbt from int_pitch_abs_zone + fact_batted_balls). main.py groups the rows
+# into at-bats.
+#
+# Locations are in feet from the catcher's view: x = 0 is the middle of the
+# plate, z is the height above the ground. *_mid_plate is where ABS judges
+# the pitch; plate_x / plate_z is Statcast's front-of-plate location.
+
+def _game_pitches_sql(player_column: str) -> str:
+    return f"""
+    SELECT
+        game_pk, at_bat_index, pitch_number,
+        pitcher_id, pitcher_name, pitcher_hand,
+        batter_id, batter_name, batter_side,
+        balls, strikes,
+        pitch_type_code,
+        CAST(release_speed AS FLOAT)           AS release_speed,
+        CAST(x_mid_plate AS FLOAT)             AS x_mid_plate,
+        CAST(z_mid_plate AS FLOAT)             AS z_mid_plate,
+        CAST(plate_x AS FLOAT)                 AS plate_x,
+        CAST(plate_z AS FLOAT)                 AS plate_z,
+        CAST(abs_zone_top AS FLOAT)            AS abs_zone_top,
+        CAST(abs_zone_bottom AS FLOAT)         AS abs_zone_bottom,
+        CAST(sz_top AS FLOAT)                  AS sz_top,
+        CAST(sz_bot AS FLOAT)                  AS sz_bot,
+        CAST(batter_height_ft AS FLOAT)        AS batter_height_ft,
+        has_abs_location,
+        pitch_result_code, call_code, call_description,
+        is_in_abs_zone,
+        CAST(inches_outside_abs_zone AS FLOAT) AS inches_outside_abs_zone,
+        is_abs_missed_call, abs_missed_call_type,
+        has_review,
+        is_last_pitch_of_pa, pa_result, pa_description, pa_rbi,
+        is_in_play, has_batted_ball_data,
+        CAST(exit_velocity AS FLOAT)           AS exit_velocity,
+        CAST(launch_angle AS FLOAT)            AS launch_angle,
+        CAST(hit_distance AS FLOAT)            AS hit_distance,
+        trajectory, hit_hardness, is_hard_hit, is_barrel,
+        is_hit, is_out,
+        CAST(hit_coord_x AS FLOAT)             AS hit_coord_x,   -- where it was fielded,
+        CAST(hit_coord_y AS FLOAT)             AS hit_coord_y    -- in MLB Gameday units
+    FROM silver.mart_pitch_zone
+    WHERE game_pk = ?                          -- param 1: game_pk
+      AND {player_column} = ?                  -- param 2: player_id
+    ORDER BY at_bat_index, pitch_number
+"""
+
+
+GAME_PITCHES_AS_PITCHER = _game_pitches_sql("pitcher_id")
+GAME_PITCHES_AS_BATTER = _game_pitches_sql("batter_id")
+
+# The ballpark for the Pitches popup's spray chart: outfield distances in
+# feet from silver.dim_venue. left_field_ft / right_field_ft are often NULL;
+# the chart skips any distance that's missing.
+GAME_VENUE_DIMENSIONS = """
+    SELECT
+        v.venue_name,
+        CAST(v.left_line_ft    AS INT) AS left_line,
+        CAST(v.left_field_ft   AS INT) AS [left],
+        CAST(v.left_center_ft  AS INT) AS left_center,
+        CAST(v.center_field_ft AS INT) AS center,
+        CAST(v.right_center_ft AS INT) AS right_center,
+        CAST(v.right_field_ft  AS INT) AS [right],
+        CAST(v.right_line_ft   AS INT) AS right_line
+    FROM silver.dim_games g
+    JOIN silver.dim_venue v ON v.venue_id = g.venue_id
+    WHERE g.game_pk = ?
+"""

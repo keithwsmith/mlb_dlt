@@ -147,6 +147,70 @@ def get_game_player_connections(game_pk: int, player_id: int):
     return game_connections.build(player, me, others, rows)
 
 
+
+# ---------------------------------------------------------------------------
+# Ballpark dimensions for the spray chart
+# ---------------------------------------------------------------------------
+_VENUE_DIMENSIONS = ("left_line", "left", "left_center", "center",
+                     "right_center", "right", "right_line")
+
+
+def _game_venue(game_pk: int):
+    """Venue name and outfield distances (ft) from dim_venue's *_ft columns
+    (queries.GAME_VENUE_DIMENSIONS). Missing distances are left out."""
+    try:
+        row = run_query_one(queries.GAME_VENUE_DIMENSIONS, (game_pk,))
+    except Exception as e:
+        print(f"[pitches] venue lookup failed for game {game_pk}: {e}")
+        return None
+    if not row:
+        return None
+    return {
+        "venue_name": row.get("venue_name"),
+        "dimensions": {k: int(row[k]) for k in _VENUE_DIMENSIONS if row.get(k)},
+    }
+
+
+@app.get("/api/games/{game_pk}/players/{player_id}/pitches")
+def get_game_player_pitches(game_pk: int, player_id: int, role: str = "pitcher"):
+    """Pitches popup on the game page: every pitch player_id threw
+    (role=pitcher) or saw (role=batter) in game_pk, grouped into at-bats.
+    Each at-bat carries the batter's ABS zone (the same for every pitch,
+    since it comes from his height) and the at-bat result. Rows come from
+    silver.mart_pitch_zone (queries.GAME_PITCHES_AS_*)."""
+    sql = queries.GAME_PITCHES_AS_BATTER if role == "batter" else queries.GAME_PITCHES_AS_PITCHER
+    rows = run_query(sql, (game_pk, player_id))
+
+    at_bats = []
+    for r in rows:
+        if not at_bats or at_bats[-1]["at_bat_index"] != r["at_bat_index"]:
+            at_bats.append({
+                "at_bat_index": r["at_bat_index"],
+                "pitcher_id": r["pitcher_id"], "pitcher_name": r["pitcher_name"],
+                "pitcher_hand": r["pitcher_hand"],
+                "batter_id": r["batter_id"], "batter_name": r["batter_name"],
+                "batter_side": r["batter_side"],
+                "batter_height_ft": r["batter_height_ft"],
+                "abs_zone_top": r["abs_zone_top"], "abs_zone_bottom": r["abs_zone_bottom"],
+                "sz_top": r["sz_top"], "sz_bot": r["sz_bot"],
+                "pa_result": None, "pa_description": None, "pa_rbi": None,
+                "pitches": [],
+            })
+        ab = at_bats[-1]
+        # Statcast's zone moves with the batter's stance: keep the latest one.
+        if r["sz_top"] is not None:
+            ab["sz_top"], ab["sz_bot"] = r["sz_top"], r["sz_bot"]
+        if r["is_last_pitch_of_pa"]:
+            ab["pa_result"], ab["pa_description"], ab["pa_rbi"] = (
+                r["pa_result"], r["pa_description"], r["pa_rbi"])
+        ab["pitches"].append(r)
+
+    return {"game_pk": game_pk, "player_id": player_id, "role": role,
+            "pitch_count": len(rows), "at_bats": at_bats,
+            # ballpark name and outfield distances, for the spray chart
+            "venue": _game_venue(game_pk) if any(r["is_in_play"] for r in rows) else None}
+
+
 @app.get("/api/games/{game_pk}/team-records")
 def get_game_team_records(game_pk: int):
     return run_query(queries.GAME_TEAM_RECORDS, (game_pk,))

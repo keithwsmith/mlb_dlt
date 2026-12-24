@@ -31,6 +31,8 @@ CACHE_FOLDER    = "query_cache"
 RESULTS_FOLDER  = "query_results"
 MD_MAX_ROWS = 25          # rows shown per question in the results .md file
 LOG_FOLDER      = "logs"
+# Server answers that say the question can't be answered from the data (app.py screen_question / concept checks)
+DECLINE_RE = re.compile(r"^(NOT_IN_DATA|NO_DATA_YET|READ_ONLY|NOT_ALLOWED|TOO_BROAD|INVALID_DATE)\b")
 QUESTIONS_FILE  = "questions.json"   # default questions file
 EXAMPLES_FILE   = "examples.json"    # examples / test file
 
@@ -241,12 +243,19 @@ class QueryResult:
         return self.error is None
 
     @property
+    def declined(self) -> bool:
+        """A deliberate answer that the data can't / mustn't answer this (NOT_IN_DATA, READ_ONLY,
+        NO_DATA_YET, ...): the right outcome for those questions, not a failure."""
+        return bool(self.error and DECLINE_RE.match(self.error))
+
+    @property
     def row_count(self) -> int:
         return len(self.rows) if self.rows else 0
 
     def to_dict(self) -> Dict:
         return {
             'question':   self.question,
+            'declined':   self.declined,
             'sql':        self.sql,
             'rows':       self.rows,
             'source':     self.source,
@@ -264,11 +273,13 @@ class QueryResult:
         }
 
     def __str__(self) -> str:
-        status = "[SUCCESS]" if self.success else "[ERROR]"
+        status = "[SUCCESS]" if self.success else "[DECLINED]" if self.declined else "[ERROR]"
         output = f"\n{status}\n"
         output += f"Question: {self.question}\n"
 
-        if self.error:
+        if self.declined:
+            output += f"Declined: {self.error}\n"
+        elif self.error:
             output += f"Error: {self.error}\n"
         else:
             output += f"SQL: {self.sql}\n"
@@ -384,7 +395,8 @@ class BatchResults:
             "",
             f"  Total Queries  : {len(self.results)}",
             f"  Successful     : {self.successful} ({self.success_rate:.1f}%)",
-            f"  Failed         : {self.failed}",
+            f"  Declined       : {sum(1 for r in self.results if r.declined)} (not in the data / not allowed)",
+            f"  Failed         : {self.failed - sum(1 for r in self.results if r.declined)}",
             "",
             f"  Total Rows     : {total_rows}",
             f"  Avg Query Time : {avg_time:.3f}s",
@@ -395,7 +407,7 @@ class BatchResults:
         ]
 
         if self.failed > 0:
-            lines.append("  FAILED QUERIES:")
+            lines.append("  FAILED / DECLINED QUERIES:")
             for r in self.results:
                 if not r.success:
                     lines.append(f"    - {r.question[:80]}")
@@ -915,7 +927,8 @@ class ResultExporter:
             f.write("## Summary\n\n")
             f.write(f"- Total Queries: {len(results.results)}\n")
             f.write(f"- Successful: {results.successful}\n")
-            f.write(f"- Failed: {results.failed}\n")
+            f.write(f"- Declined (not in the data / not allowed): {sum(1 for r in results.results if r.declined)}\n")
+            f.write(f"- Failed: {results.failed - sum(1 for r in results.results if r.declined)}\n")
             f.write(f"- Success Rate: {results.success_rate:.1f}%\n")
             f.write(f"- Total Time: {results.total_time:.2f}s\n\n")
 
@@ -924,7 +937,7 @@ class ResultExporter:
                 f.write(f"### Query {i}\n\n")
                 f.write(f"**Question**: {result.question}\n\n")
                 f.write(
-                    f"**Status**: {'SUCCESS' if result.success else 'FAILED'}\n\n")
+                    f"**Status**: {'SUCCESS' if result.success else 'DECLINED' if result.declined else 'FAILED'}\n\n")
 
                 if result.error:
                     f.write(f"**Error**: {result.error}\n\n")

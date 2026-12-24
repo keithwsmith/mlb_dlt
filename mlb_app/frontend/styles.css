@@ -632,6 +632,7 @@ button, select { font-family: inherit; }
 }
 
 .conn-chip.conn-birth   { border-left-color: #C98F5B; }
+.conn-chip.conn-home    { border-left-color: #D4B95E; }
 .conn-chip.conn-team    { border-left-color: #6FA77F; }
 .conn-chip.conn-hs      { border-left-color: #7FA6C9; }
 .conn-chip.conn-college { border-left-color: #A98BC9; }
@@ -651,3 +652,177 @@ button, select { font-family: inherit; }
   border-radius: 4px;
   padding: 1px 5px;
 }
+
+/* ── Pitches popup (strike zone) ─────────────────────────────────────── */
+.pz-layout {
+  display: grid;
+  grid-template-columns: 200px minmax(320px, 400px) 1fr;
+  gap: 18px;
+  align-items: start;
+}
+/* The batter list scrolls on its own, and the chart and pitch table stay in
+   view beside it, so picking a batter far down the list doesn't scroll the
+   chart away. */
+.pz-atbats {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: calc(85vh - 120px);
+  overflow-y: auto;
+  padding-right: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+.pz-atbats .panel-title {
+  position: sticky;
+  top: 0;
+  background: var(--panel);
+  padding-bottom: 4px;
+  z-index: 1;
+}
+.pz-ab { flex-shrink: 0; }
+.pz-chart, .pz-detail {
+  position: sticky;
+  top: 0;
+}
+
+@media (max-width: 1000px) {
+  .pz-layout { grid-template-columns: 1fr; }
+  .pz-atbats { max-height: 240px; }
+  .pz-chart, .pz-detail { position: static; }
+}
+.pz-atbats .panel-title { margin: 0 0 4px; }
+.pz-ab {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  background: none;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+  font-size: 13px;
+  padding: 7px 10px;
+  text-align: left;
+  cursor: pointer;
+}
+.pz-ab .num { font-family: var(--mono); color: var(--text-dim); font-size: 11px; }
+.pz-ab-result { font-family: var(--mono); font-size: 11px; color: var(--text-dim); }
+.pz-ab:hover { border-color: var(--text-dim); }
+.pz-ab.active { border-color: var(--gold); background: rgba(212, 160, 23, 0.08); }
+.pz-ab.active .pz-ab-result { color: var(--gold); }
+.pz-ab:focus-visible { outline: 2px solid var(--gold); outline-offset: 1px; }
+
+.pz-controls { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+
+.pz-svg { width: 100%; height: auto; max-height: calc(85vh - 190px); display: block; background: var(--panel-alt); border-radius: 8px; }
+.pz-ground { stroke: var(--border); stroke-width: 2; }
+.pz-plate { fill: var(--text); opacity: 0.85; }
+.pz-zone { fill: rgba(233, 230, 218, 0.04); stroke: var(--text); stroke-width: 2; }
+.pz-grid line { stroke: var(--text-dim); stroke-width: 0.75; opacity: 0.45; }
+.pz-zone-statcast { fill: none; stroke: var(--gold); stroke-width: 1.5; stroke-dasharray: 5 4; }
+.pz-batter rect { fill: rgba(154, 168, 152, 0.12); stroke: var(--border); }
+.pz-batter text { fill: var(--text-dim); font-family: var(--mono); font-size: 11px; }
+
+.pz-pitch { cursor: pointer; }
+.pz-pitch circle { stroke: rgba(15, 27, 20, 0.9); stroke-width: 1.5; }
+.pz-pitch text { fill: #0F1B14; font-family: var(--mono); font-size: 9px; font-weight: 600; pointer-events: none; }
+.pz-pitch.pz-call-inplay circle:not(.pz-missed) { stroke: #FFFFFF; stroke-width: 2.5; }
+.pz-pitch .pz-pinned { stroke-dasharray: 2 2; }
+.pz-pitch circle.pz-missed { fill: none; stroke: var(--red); stroke-width: 2; stroke-dasharray: 3 2; }
+.pz-pitch:hover circle:not(.pz-missed) { stroke: var(--text); }
+.pz-pitch.is-selected circle:not(.pz-missed) { stroke: var(--gold); stroke-width: 3; }
+
+.pz-legend { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-top: 10px; font-size: 12px; color: var(--text-dim); }
+.pz-legend-item { display: inline-flex; align-items: center; }
+.pz-legend .num { color: var(--text); margin-left: 4px; font-family: var(--mono); }
+.pz-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  margin-right: 6px;
+  vertical-align: middle;
+}
+.pz-swatch-missed { border: 2px dashed var(--red); width: 12px; height: 12px; }
+.pz-swatch-inplay { border: 2px solid #FFFFFF; width: 12px; height: 12px; }
+
+.pz-missed-text { color: var(--red); }
+.pz-result {
+  margin-top: 12px;
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+  font-size: 14px;
+}
+.pz-result-label {
+  font-family: var(--mono);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--gold);
+  margin-right: 8px;
+}
+.pz-result-desc { color: var(--text-dim); font-size: 13px; margin-top: 4px; }
+.pz-chart, .pz-detail { min-width: 0; }   /* let the pitch table scroll inside its column */
+
+/* Batted-ball numbers under the at-bat result */
+.pz-bb {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+.pz-bb-stat {
+  background: var(--panel-alt);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 10px;
+}
+.pz-bb-label {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+.pz-bb-value {
+  font-family: var(--display);
+  font-size: 20px;
+  color: var(--text);
+  margin-top: 2px;
+  white-space: nowrap;
+}
+.pz-bb-tags { grid-column: 1 / -1; display: flex; gap: 6px; }
+.pz-bb-tag {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--bg);
+  background: var(--gold);
+  border-radius: 999px;
+  padding: 3px 8px;
+}
+@media (max-width: 1200px) {
+  .pz-bb { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* Spray chart: where the ball was hit */
+.pz-spray-wrap { margin-top: 12px; max-width: 360px; }
+.pz-spray { width: 100%; height: auto; display: block; background: var(--panel-alt); border-radius: 8px; }
+.pz-field-grass { fill: #1F3A26; stroke: var(--text-dim); stroke-width: 2; }
+.pz-field-dirt { fill: #4A3A26; }
+.pz-field-infield { fill: #1F3A26; }
+.pz-field-line { stroke: var(--text); stroke-width: 2; opacity: 0.8; }
+.pz-field-base { fill: var(--text); }
+.pz-spray-ball line { stroke-width: 2.5; stroke-dasharray: 6 5; opacity: 0.75; }
+.pz-spray-ball circle { stroke: #0F1B14; stroke-width: 2; }
+.pz-spray-ball.is-hit line { stroke: var(--gold); }
+.pz-spray-ball.is-hit circle { fill: var(--gold); }
+.pz-spray-ball.is-out line { stroke: var(--text-dim); }
+.pz-spray-ball.is-out circle { fill: var(--text); }
+.pz-swatch-hit { background: var(--gold); }
+.pz-swatch-out { background: var(--text); }
+.pz-result--top { margin-top: 0; border-top: none; padding-top: 0; margin-bottom: 14px; }
+.pz-fence-label { fill: var(--text-dim); font-family: var(--mono); font-size: 15px; }
+.pz-venue { font-family: var(--mono); font-size: 11px; color: var(--text-dim); margin-top: 6px; }

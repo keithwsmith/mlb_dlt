@@ -4,7 +4,8 @@ queries.py. The graph is built by neo4j_sync.py:
 
     (:Person)-[:PLAYED_FOR {season, level, affiliate_team_id, effective_date, end_date}]->(:Team)
     (:Person)-[:ATTENDED {level}]->(:School)
-    (:Person {birth_city, birth_state, birth_country})
+    (:Person {birth_city, birth_state, birth_country,
+              home_city, home_state, home_country})   home = where he lived when drafted
 
 Pattern comprehensions are used instead of CALL/COUNT subqueries so this
 runs on Neo4j 4.4 as well as 5.x and newer.
@@ -34,6 +35,9 @@ GAME_ROSTER_CONNECTIONS = """
         b.birth_city    AS birth_city,
         b.birth_state   AS birth_state,
         b.birth_country AS birth_country,
+        b.home_city     AS home_city,
+        b.home_state    AS home_state,
+        b.home_country  AS home_country,
 
         // Overlapping stints on the same club + same affiliate.
         [(a)-[r1:PLAYED_FOR]->(t:Team)<-[r2:PLAYED_FOR]-(b)
@@ -64,5 +68,7 @@ GAME_ROSTER_CONNECTIONS = """
 PLAYER_BIRTHPLACE = """
     MATCH (a:Person {person_id: $player_id})
     RETURN a.full_name AS full_name, a.birth_city AS birth_city,
-           a.birth_state AS birth_state, a.birth_country AS birth_country
+           a.birth_state AS birth_state, a.birth_country AS birth_country,
+           a.home_city AS home_city, a.home_state AS home_state,
+           a.home_country AS home_country
 """

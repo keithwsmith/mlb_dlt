@@ -127,7 +127,7 @@ function PlayerTransactionsModal({ playerId, playerName, onClose }) {
 // school or a college with the selected player. Data: Neo4j via
 // /games/{game_pk}/players/{id}/connections (rules in backend/game_connections.py).
 
-const CONN_KIND_CLASS = { birthplace: "conn-birth", teams: "conn-team", high_school: "conn-hs", college: "conn-college" };
+const CONN_KIND_CLASS = { birthplace: "conn-birth", hometown: "conn-home", teams: "conn-team", high_school: "conn-hs", college: "conn-college" };
 
 // Messages from backend/graph_db.py when Neo4j is off or not set up.
 const isGraphDown = (msg) => /Can't reach Neo4j|Neo4j rejected|NEO4J_PASSWORD isn't set/.test(msg || "");
@@ -172,6 +172,7 @@ function PlayerConnectionsModal({ playerId, playerName, gamePk, onClose }) {
         <p className="matchup-note">
           {data.player.team_name ? `${data.player.team_name} · ` : ""}
           {data.player.birthplace ? `Born ${data.player.birthplace} · ` : ""}
+          {data.player.hometown ? `Home town ${data.player.hometown} · ` : ""}
           Compared with the {data.roster_size} other player{data.roster_size === 1 ? "" : "s"} in this game.
           {data.not_in_graph > 0 && ` ${data.not_in_graph} of them aren't in the graph yet (re-run neo4j_sync.py).`}
         </p>
@@ -192,7 +193,7 @@ function PlayerConnectionsModal({ playerId, playerName, gamePk, onClose }) {
         {!people.length ? (
           <EmptyState label={kind
             ? "No one in this game shares that with " + name + "."
-            : "No one else in this game shares a birthplace, team, high school or college with " + name + "."} />
+            : "No one else in this game shares a birthplace, home town, team, high school or college with " + name + "."} />
         ) : (
           <ul className="conn-list">
             {people.map((p) => (
@@ -312,6 +313,499 @@ function PlayerMatchupModal({ playerId, playerName, gamePk, role, onClose }) {
           </p>
           <DataTable rows={rows} columns={columns} compact />
         </>}
+    </Modal>
+  );
+}
+
+// --- Pitches popup (strike zone) -------------------------------------------
+// Every pitch a player threw (role=pitcher) or saw (role=batter) in this game,
+// drawn on the batter's ABS strike zone. Data: /games/{game_pk}/players/{id}/
+// pitches, from silver.mart_pitch_zone (dbt: int_pitch_abs_zone +
+// fact_batted_balls).
+//
+// Coordinates are feet from the CATCHER'S view: x = 0 is the middle of the
+// plate (negative = third-base side), z is the height above the ground.
+
+const PITCH_TYPES = {
+  FF: ["4-Seam Fastball", "#E4572E"], SI: ["Sinker", "#F3A712"], FC: ["Cutter", "#C2402A"],
+  SL: ["Slider", "#3FAE6A"], ST: ["Sweeper", "#7FD18B"], SV: ["Slurve", "#2EC4B6"],
+  CU: ["Curveball", "#4D8DFF"], KC: ["Knuckle Curve", "#6C6CE5"], CS: ["Slow Curve", "#8FB3FF"],
+  CH: ["Changeup", "#C77DFF"], FS: ["Splitter", "#9D4EDD"], FO: ["Forkball", "#B983FF"],
+  SC: ["Screwball", "#E0AAFF"], KN: ["Knuckleball", "#B8B8B8"], EP: ["Eephus", "#8D99AE"],
+  PO: ["Pitchout", "#6C757D"],
+};
+const pitchTypeName = (code) => (PITCH_TYPES[code] || [code || "Unknown"])[0];
+const pitchTypeColor = (code) => (PITCH_TYPES[code] || [null, "#9AA898"])[1];
+
+// MLB pitch result codes -> what happened
+function callKind(code) {
+  if (["B", "*B", "V", "P", "I"].includes(code)) return "ball";
+  if (code === "C") return "called";
+  if (["S", "W", "M", "Q"].includes(code)) return "swinging";
+  if (["F", "T", "L", "O", "R"].includes(code)) return "foul";
+  if (["X", "D", "E"].includes(code)) return "inplay";
+  if (code === "H") return "hbp";
+  return "other";
+}
+const CALL_LABEL = {
+  ball: "Ball", called: "Called strike", swinging: "Swinging strike", foul: "Foul",
+  inplay: "In play", hbp: "Hit by pitch", other: "Other",
+};
+
+// 6.1667 ft -> 6' 2"
+function feetInches(ft) {
+  if (ft === null || ft === undefined) return "—";
+  let inches = Math.round(ft * 12);
+  return `${Math.floor(inches / 12)}' ${inches % 12}"`;
+}
+
+const BALL_RADIUS_FT = 0.121;   // 1.45 in
+const HALF_PLATE_FT = 0.708;    // 17 in / 2
+const ZONE_VIEW = { xMin: -2.1, xMax: 2.1, zMin: 0, zMax: 5, scale: 64 }; // px per foot
+
+function pitchXZ(p, plane) {
+  const mid = [p.x_mid_plate, p.z_mid_plate];
+  const front = [p.plate_x, p.plate_z];
+  const pick = plane === "front" ? front : mid;
+  const other = plane === "front" ? mid : front;
+  return pick[0] !== null && pick[0] !== undefined ? pick : other;
+}
+
+// zone: {top, bottom} for the ABS zone, sz: {top, bottom} for Statcast's
+function StrikeZone({ pitches, zone, sz, batterSide, batterHeight, plane, showStatcast,
+                      selected, onSelect }) {
+  const { xMin, xMax, zMin, zMax, scale: S } = ZONE_VIEW;
+  const W = (xMax - xMin) * S, H = (zMax - zMin) * S;
+  const sx = (x) => (x - xMin) * S;
+  const sz_ = (z) => (zMax - z) * S;
+  const r = BALL_RADIUS_FT * S;
+
+  const zoneRect = zone && zone.top && zone.bottom ? zone : sz;
+  const thirdW = (2 * HALF_PLATE_FT) / 3;
+
+  // Batter silhouette on his side of the plate (catcher's view: a righty
+  // stands on the left).
+  const batterX = batterSide === "L" ? 1.3 : -1.8;
+  // Outline height: his height, capped so a tall batter stays on the chart.
+  const bh = Math.min(batterHeight && batterHeight > 4 ? batterHeight : 6.1, zMax - 0.35);
+
+  return (
+    <svg className="pz-svg" viewBox={`0 0 ${W} ${H}`} role="img"
+         aria-label="Strike zone with pitch locations, catcher's view">
+      {/* ground */}
+      <line x1={0} x2={W} y1={sz_(0)} y2={sz_(0)} className="pz-ground" />
+
+      {/* batter */}
+      {batterSide && (
+        <g className="pz-batter">
+          <rect x={sx(batterX)} y={sz_(bh)} width={0.5 * S} height={(bh - 0.05) * S} rx={0.25 * S} />
+          <text x={sx(batterX + 0.25)} y={sz_(bh) - 6} textAnchor="middle">
+            {batterSide === "L" ? "LHB" : "RHB"}
+          </text>
+        </g>
+      )}
+
+      {/* home plate, as the catcher sees it */}
+      <polygon className="pz-plate"
+        points={[[-HALF_PLATE_FT, 0.16], [HALF_PLATE_FT, 0.16], [HALF_PLATE_FT, 0.09], [0, 0.02], [-HALF_PLATE_FT, 0.09]]
+          .map(([x, z]) => `${sx(x)},${sz_(z)}`).join(" ")} />
+
+      {/* Statcast's stance zone (dashed) */}
+      {showStatcast && sz && sz.top && sz.bottom && (
+        <rect className="pz-zone-statcast" x={sx(-HALF_PLATE_FT)} y={sz_(sz.top)}
+              width={2 * HALF_PLATE_FT * S} height={(sz.top - sz.bottom) * S} />
+      )}
+
+      {/* ABS zone with a 3x3 grid */}
+      {zoneRect && zoneRect.top && zoneRect.bottom && (
+        <g>
+          <rect className="pz-zone" x={sx(-HALF_PLATE_FT)} y={sz_(zoneRect.top)}
+                width={2 * HALF_PLATE_FT * S} height={(zoneRect.top - zoneRect.bottom) * S} />
+          {[1, 2].map((i) => (
+            <g key={i} className="pz-grid">
+              <line x1={sx(-HALF_PLATE_FT + i * thirdW)} x2={sx(-HALF_PLATE_FT + i * thirdW)}
+                    y1={sz_(zoneRect.top)} y2={sz_(zoneRect.bottom)} />
+              <line x1={sx(-HALF_PLATE_FT)} x2={sx(HALF_PLATE_FT)}
+                    y1={sz_(zoneRect.top - (i * (zoneRect.top - zoneRect.bottom)) / 3)}
+                    y2={sz_(zoneRect.top - (i * (zoneRect.top - zoneRect.bottom)) / 3)} />
+            </g>
+          ))}
+        </g>
+      )}
+
+      {/* pitches, in order so later ones sit on top */}
+      {pitches.map((p, i) => {
+        const [x, z] = pitchXZ(p, plane);
+        if (x === null || x === undefined || z === null || z === undefined) return null;
+        // Keep wild pitches on the chart, pinned to the edge.
+        const cx = Math.min(Math.max(sx(x), r + 1), W - r - 1);
+        const cy = Math.min(Math.max(sz_(z), r + 1), H - r - 1);
+        const pinned = cx !== sx(x) || cy !== sz_(z);
+        const kind = callKind(p.pitch_result_code);
+        const isSel = selected === i;
+        const label = `#${p.pitch_number} ${pitchTypeName(p.pitch_type_code)}` +
+          (p.release_speed ? ` ${p.release_speed.toFixed(1)} mph` : "") +
+          ` · ${p.call_description || CALL_LABEL[kind]}` +
+          (p.abs_missed_call_type ? ` · ${p.abs_missed_call_type}` : "") +
+          (battedBall(p) ? "\n" + [battedBall(p).ev, battedBall(p).la, battedBall(p).dist, battedBall(p).traj].filter(Boolean).join(" · ") : "");
+        return (
+          <g key={i} className={"pz-pitch pz-call-" + kind + (isSel ? " is-selected" : "")}
+             onClick={() => onSelect && onSelect(isSel ? null : i)}>
+            <title>{label}</title>
+            {p.is_abs_missed_call === 1 && <circle className="pz-missed" cx={cx} cy={cy} r={r + 5} />}
+            <circle cx={cx} cy={cy} r={r} fill={pitchTypeColor(p.pitch_type_code)}
+                    className={pinned ? "pz-pinned" : ""} />
+            <text x={cx} y={cy + 3.2} textAnchor="middle">{p.pitch_number}</text>
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+function PitchTypeLegend({ pitches }) {
+  const counts = {};
+  for (const p of pitches) counts[p.pitch_type_code] = (counts[p.pitch_type_code] || 0) + 1;
+  const codes = Object.keys(counts).sort((a, b) => counts[b] - counts[a]);
+  if (!codes.length) return null;
+  return (
+    <div className="pz-legend">
+      {codes.map((c) => (
+        <span key={c} className="pz-legend-item">
+          <span className="pz-swatch" style={{ background: pitchTypeColor(c) }} />
+          {pitchTypeName(c)} <span className="num">{counts[c]}</span>
+        </span>
+      ))}
+      <span className="pz-legend-item"><span className="pz-swatch pz-swatch-missed" />Missed call (ABS)</span>
+      <span className="pz-legend-item"><span className="pz-swatch pz-swatch-inplay" />In play</span>
+    </div>
+  );
+}
+
+// "line_drive" -> "Line drive"
+function trajectoryLabel(t) {
+  if (!t) return null;
+  const s = String(t).replace(/_/g, " ");
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+// The batted-ball numbers for a ball in play, or null.
+function battedBall(p) {
+  if (!p || !p.is_in_play) return null;
+  const v = (x) => x !== null && x !== undefined;
+  const parts = {
+    ev: v(p.exit_velocity) ? `${Number(p.exit_velocity).toFixed(1)} mph` : null,
+    la: v(p.launch_angle) ? `${Math.round(Number(p.launch_angle))}°` : null,
+    dist: v(p.hit_distance) ? `${Math.round(Number(p.hit_distance))} ft` : null,
+    traj: trajectoryLabel(p.trajectory),
+  };
+  return Object.values(parts).some(Boolean) ? parts : null;
+}
+
+// --- Spray chart -----------------------------------------------------------
+// hit_coord_x / hit_coord_y are MLB Gameday coordinates of where the ball was
+// fielded (or landed): y grows toward home plate, home is about (125.42,
+// 198.27), and one unit is about 2.5 ft. Converted here to feet from home
+// plate, x toward right field, y toward center field.
+const HOME_COORD = { x: 125.42, y: 198.27 };
+const COORD_FT = 2.5;
+
+function sprayPoint(p) {
+  if (p.hit_coord_x === null || p.hit_coord_x === undefined ||
+      p.hit_coord_y === null || p.hit_coord_y === undefined) return null;
+  return {
+    x: (p.hit_coord_x - HOME_COORD.x) * COORD_FT,
+    y: (HOME_COORD.y - p.hit_coord_y) * COORD_FT,
+  };
+}
+
+// The fence: this ballpark's distances from dim_venue (via the API's
+// venue.dimensions), at the usual angles from the center-field line.
+// Falls back to a generic 330 / 375 / 400 ft park when they're missing.
+const FENCE_ANGLES = [
+  ["left_line", -45], ["left", -33.75], ["left_center", -22.5], ["center", 0],
+  ["right_center", 22.5], ["right", 33.75], ["right_line", 45],
+];
+const GENERIC_FENCE = { left_line: 330, left_center: 375, center: 400, right_center: 375, right_line: 330 };
+
+function fencePoints(dimensions) {
+  const dims = dimensions && dimensions.left_line && dimensions.center && dimensions.right_line
+    ? dimensions : GENERIC_FENCE;
+  return FENCE_ANGLES.filter(([key]) => dims[key]).map(([key, deg]) => {
+    const a = (deg * Math.PI) / 180, d = dims[key];
+    return { key, feet: d, x: d * Math.sin(a), y: d * Math.cos(a), deg };
+  });
+}
+
+// Smooth curve through the fence points (Catmull-Rom as cubic Beziers).
+function fencePath(pts, X, Y) {
+  let d = "";
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[i - 1] || pts[i], p1 = pts[i], p2 = pts[i + 1], p3 = pts[i + 2] || p2;
+    const c1 = { x: p1.x + (p2.x - p0.x) / 6, y: p1.y + (p2.y - p0.y) / 6 };
+    const c2 = { x: p2.x - (p3.x - p1.x) / 6, y: p2.y - (p3.y - p1.y) / 6 };
+    d += ` C ${X(c1.x)} ${Y(c1.y)} ${X(c2.x)} ${Y(c2.y)} ${X(p2.x)} ${Y(p2.y)}`;
+  }
+  return d;
+}
+
+// Field drawn from behind home plate: left field on the left.
+function SprayChart({ balls, compact, venue }) {
+  const pts = balls.map((p) => ({ p, pt: sprayPoint(p) })).filter((b) => b.pt);
+  if (!pts.length) return null;
+  const fence = fencePoints(venue?.dimensions);
+  const deepest = Math.max(...fence.map((f) => f.y), ...pts.map((b) => b.pt.y));
+  const widest = Math.max(...fence.map((f) => Math.abs(f.x)), ...pts.map((b) => Math.abs(b.pt.x)));
+  const xMax = Math.max(340, widest + 45), yMax = Math.max(450, deepest + 40), yMin = -25;
+  const W = 2 * xMax, H = yMax - yMin;
+  const X = (x) => x + xMax;
+  const Y = (y) => yMax - y;
+  const base = 63.64;                       // 90 ft at 45 degrees
+  const first = fence[0], last = fence[fence.length - 1];
+
+  return (
+    <svg className={"pz-spray" + (compact ? " pz-spray--compact" : "")} viewBox={`0 0 ${W} ${H}`}
+         role="img" aria-label="Where the ball was hit">
+      {/* outfield grass inside the fence */}
+      <path className="pz-field-grass"
+        d={`M ${X(0)} ${Y(0)} L ${X(first.x)} ${Y(first.y)}${fencePath(fence, X, Y)} Z`} />
+      {/* fence distances */}
+      {fence.map((f) => {
+        const a = (f.deg * Math.PI) / 180, r = f.feet + 22;
+        return (
+          <text key={f.key} className="pz-fence-label" x={X(r * Math.sin(a))} y={Y(r * Math.cos(a)) + 4}
+                textAnchor="middle">{f.feet}</text>
+        );
+      })}
+      {/* infield dirt: arc 95 ft from the mound */}
+      <path className="pz-field-dirt"
+        d={`M ${X(0)} ${Y(0)} L ${X(-97)} ${Y(97)} A 95 95 0 0 1 ${X(97)} ${Y(97)} Z`} />
+      {/* infield grass (the diamond) */}
+      <polygon className="pz-field-infield"
+        points={[[0, 6], [base - 6, base], [0, 2 * base - 6], [-(base - 6), base]].map(([x, y]) => `${X(x)},${Y(y)}`).join(" ")} />
+      {/* foul lines */}
+      <line className="pz-field-line" x1={X(0)} y1={Y(0)} x2={X(first.x)} y2={Y(first.y)} />
+      <line className="pz-field-line" x1={X(0)} y1={Y(0)} x2={X(last.x)} y2={Y(last.y)} />
+      {/* bases */}
+      {[[base, base], [0, 2 * base], [-base, base]].map(([x, y], i) => (
+        <rect key={i} className="pz-field-base" x={X(x) - 4} y={Y(y) - 4} width={8} height={8}
+              transform={`rotate(45 ${X(x)} ${Y(y)})`} />
+      ))}
+      <polygon className="pz-field-base" points={`${X(-5)},${Y(4)} ${X(5)},${Y(4)} ${X(5)},${Y(0)} ${X(0)},${Y(-4)} ${X(-5)},${Y(0)}`} />
+
+      {/* each ball: a line from home to where it was fielded */}
+      {pts.map(({ p, pt }, i) => {
+        const hit = p.is_hit === 1;
+        const label = [p.pa_result || (hit ? "Hit" : "Out"), battedBall(p)?.ev, battedBall(p)?.dist, battedBall(p)?.traj]
+          .filter(Boolean).join(" · ");
+        return (
+          <g key={i} className={"pz-spray-ball" + (hit ? " is-hit" : " is-out")}>
+            <title>{(p.batter_name ? p.batter_name + ": " : "") + label}</title>
+            <line x1={X(0)} y1={Y(0)} x2={X(pt.x)} y2={Y(pt.y)} />
+            <circle cx={X(pt.x)} cy={Y(pt.y)} r={compact ? 7 : 9} />
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+function VenueCaption({ venue }) {
+  const known = venue?.dimensions && venue.dimensions.left_line && venue.dimensions.center && venue.dimensions.right_line;
+  return (
+    <div className="pz-venue">
+      {known ? `${venue.venue_name || "Ballpark"} dimensions (ft)`
+             : `${venue?.venue_name ? venue.venue_name + ": no" : "No"} dimensions on file — generic 330 / 400 ft fence`}
+    </div>
+  );
+}
+
+function SprayLegend() {
+  return (
+    <div className="pz-legend">
+      <span className="pz-legend-item"><span className="pz-swatch pz-swatch-hit" />Hit</span>
+      <span className="pz-legend-item"><span className="pz-swatch pz-swatch-out" />Out</span>
+      <span className="pz-legend-item">Line runs from home plate to where the ball was fielded</span>
+    </div>
+  );
+}
+
+// Exit velocity, launch angle, distance and trajectory under the result.
+function BattedBallStats({ pitch }) {
+  const bb = battedBall(pitch);
+  if (!bb) return null;
+  const stats = [["Exit velocity", bb.ev], ["Launch angle", bb.la], ["Distance", bb.dist], ["Trajectory", bb.traj]];
+  return (
+    <div className="pz-bb">
+      {stats.map(([label, value]) => (
+        <div key={label} className="pz-bb-stat">
+          <div className="pz-bb-label">{label}</div>
+          <div className="pz-bb-value">{value || "—"}</div>
+        </div>
+      ))}
+      {(pitch.is_hard_hit === 1 || pitch.is_barrel === 1) && (
+        <div className="pz-bb-tags">
+          {pitch.is_barrel === 1 && <span className="pz-bb-tag">Barrel</span>}
+          {pitch.is_hard_hit === 1 && <span className="pz-bb-tag">Hard hit</span>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function atBatResultText(ab) {
+  if (!ab.pa_result) return null;
+  return ab.pa_result + (ab.pa_rbi ? ` · ${ab.pa_rbi} RBI` : "");
+}
+
+function PlayerPitchesModal({ playerId, playerName, gamePk, role, onClose }) {
+  const data = useApi(`/games/${gamePk}/players/${playerId}/pitches?role=${role}`);
+  const [abIdx, setAbIdx] = useState(0);           // index into at_bats, or -1 = all
+  const [plane, setPlane] = useState("mid");       // "mid" (ABS) | "front" (Statcast)
+  const [showStatcast, setShowStatcast] = useState(false);
+  const [selected, setSelected] = useState(null);  // index into the shown pitches
+  useEffect(() => { setSelected(null); }, [abIdx]);
+
+  const asPitcher = role !== "batter";
+  const atBats = data.data?.at_bats || [];
+  const all = abIdx === -1;
+  const ab = all ? null : atBats[abIdx];
+
+  // "All" view: every pitch on the average of the batters' zones. In/out and
+  // missed calls still use each batter's own zone (they come from the mart).
+  const pitches = all ? atBats.flatMap((a) => a.pitches) : ab?.pitches || [];
+  const avg = (vals) => { const v = vals.filter((x) => x); return v.length ? v.reduce((s, x) => s + x, 0) / v.length : null; };
+  const zone = all
+    ? { top: avg(atBats.map((a) => a.abs_zone_top)), bottom: avg(atBats.map((a) => a.abs_zone_bottom)) }
+    : ab && { top: ab.abs_zone_top, bottom: ab.abs_zone_bottom };
+  const sz = all
+    ? { top: avg(atBats.map((a) => a.sz_top)), bottom: avg(atBats.map((a) => a.sz_bot)) }
+    : ab && { top: ab.sz_top, bottom: ab.sz_bot };
+
+  // balls/strikes in the data are the count AFTER the pitch; show the count
+  // the pitch was thrown in (the previous pitch's count, 0-0 for the first).
+  const prevPitch = new Map();
+  for (const a of atBats) a.pitches.forEach((p, i) => prevPitch.set(p, a.pitches[i - 1] || null));
+  const countBefore = (p) => {
+    const prev = prevPitch.get(p);
+    return prev ? `${prev.balls}-${prev.strikes}` : "0-0";
+  };
+
+  const opponent = (a) => (asPitcher ? a.batter_name : a.pitcher_name);
+  const fmt1 = (v) => (v === null || v === undefined ? "—" : Number(v).toFixed(1));
+  const fmt0 = (v) => (v === null || v === undefined ? "—" : Math.round(Number(v)));
+
+  const columns = [
+    { key: "pitch_number", label: "#", render: (p) => p.pitch_number },
+    ...(all ? [{ key: "opp", label: asPitcher ? "Batter" : "Pitcher", render: (p) => asPitcher ? p.batter_name : p.pitcher_name }] : []),
+    { key: "count", label: "Count", render: (p) => countBefore(p) },
+    {
+      key: "type", label: "Pitch",
+      render: (p) => (
+        <span><span className="pz-swatch" style={{ background: pitchTypeColor(p.pitch_type_code) }} />{pitchTypeName(p.pitch_type_code)}</span>
+      ),
+    },
+    { key: "velo", label: "MPH", render: (p) => fmt1(p.release_speed) },
+    { key: "call", label: "Result", render: (p) => p.call_description || CALL_LABEL[callKind(p.pitch_result_code)] },
+    {
+      key: "abs", label: "ABS zone",
+      render: (p) => p.is_in_abs_zone === null || p.is_in_abs_zone === undefined ? "—"
+        : p.is_in_abs_zone ? "In" : `Out ${fmt1(p.inches_outside_abs_zone)}"`,
+    },
+    {
+      key: "missed", label: "Missed call",
+      render: (p) => p.is_abs_missed_call ? <span className="pz-missed-text">{p.abs_missed_call_type}</span> : "",
+    },
+    {
+      key: "bb", label: "Batted ball",
+      render: (p) => {
+        const bb = battedBall(p);
+        return bb ? [bb.ev, bb.la, bb.dist, bb.traj].filter(Boolean).join(" · ") : "";
+      },
+    },
+  ];
+
+  let body;
+  if (data.loading) body = <Loading label="Loading pitches…" />;
+  else if (data.error) body = <ErrorBox message={data.error} />;
+  else if (!atBats.length) body = <EmptyState label={`No tracked pitches for ${playerName || "this player"} in this game.`} />;
+  else {
+    const missed = pitches.filter((p) => p.is_abs_missed_call === 1).length;
+    body = (
+      <div className="pz-layout">
+        <div className="pz-atbats">
+          <p className="panel-title">{asPitcher ? "Batters faced" : "Plate appearances"}</p>
+          {asPitcher && (
+            <button className={"pz-ab" + (all ? " active" : "")} onClick={() => setAbIdx(-1)}>
+              <span>All pitches</span><span className="num">{data.data.pitch_count}</span>
+            </button>
+          )}
+          {atBats.map((a, i) => (
+            <button key={a.at_bat_index} className={"pz-ab" + (abIdx === i ? " active" : "")} onClick={() => setAbIdx(i)}>
+              <span>{asPitcher ? "" : `PA ${i + 1} · `}{opponent(a)}</span>
+              <span className="pz-ab-result">{atBatResultText(a) || `${a.pitches.length} pitches`}</span>
+            </button>
+          ))}
+        </div>
+
+        <div className="pz-chart">
+          <div className="pz-controls" role="group" aria-label="Chart options">
+            <button className={"conn-filter" + (plane === "mid" ? " active" : "")} onClick={() => setPlane("mid")}>Mid-plate (ABS)</button>
+            <button className={"conn-filter" + (plane === "front" ? " active" : "")} onClick={() => setPlane("front")}>Front of plate</button>
+            <button className={"conn-filter" + (showStatcast ? " active" : "")} onClick={() => setShowStatcast(!showStatcast)}>Statcast zone</button>
+          </div>
+          <StrikeZone pitches={pitches} zone={zone} sz={sz}
+            batterSide={all ? null : ab.batter_side} batterHeight={all ? null : ab.batter_height_ft}
+            plane={plane} showStatcast={showStatcast} selected={selected} onSelect={setSelected} />
+          <PitchTypeLegend pitches={pitches} />
+        </div>
+
+        <div className="pz-detail">
+          <p className="matchup-note">
+            {all
+              ? `${atBats.length} batters · ${pitches.length} pitches · zone shown is the average of the batters faced`
+              : <>
+                  {ab.pitcher_name} ({ab.pitcher_hand}HP) vs {ab.batter_name} (bats {ab.batter_side})
+                  {ab.batter_height_ft ? ` · ${feetInches(ab.batter_height_ft)}` : ""}
+                  {ab.abs_zone_top ? ` · ABS zone ${feetInches(ab.abs_zone_bottom)} to ${feetInches(ab.abs_zone_top)}` : " · no height on file: showing Statcast's zone"}
+                </>}
+            {missed > 0 && ` · ${missed} missed call${missed === 1 ? "" : "s"}`}
+          </p>
+          {all && pitches.some((p) => p.is_in_play && sprayPoint(p)) && (
+            <div className="pz-result pz-result--top">
+              <span className="pz-result-label">Balls in play</span>
+              {pitches.filter((p) => p.is_in_play).length}
+              {` · ${pitches.filter((p) => p.is_hit === 1).length} hits`}
+              <div className="pz-spray-wrap">
+                <SprayChart balls={pitches.filter((p) => p.is_in_play)} venue={data.data.venue} />
+                <VenueCaption venue={data.data.venue} />
+                <SprayLegend />
+              </div>
+            </div>
+          )}
+          <DataTable rows={pitches} columns={columns} compact
+            onRowClick={(p) => { const i = pitches.indexOf(p); setSelected(selected === i ? null : i); }} />
+          {!all && ab.pa_result && (
+            <div className="pz-result">
+              <span className="pz-result-label">Result</span> {atBatResultText(ab)}
+              {ab.pa_description && <div className="pz-result-desc">{ab.pa_description}</div>}
+              <BattedBallStats pitch={ab.pitches.find((p) => p.is_in_play)} />
+              {ab.pitches.some((p) => p.is_in_play && sprayPoint(p)) && (
+                <div className="pz-spray-wrap">
+                  <SprayChart balls={ab.pitches.filter((p) => p.is_in_play)} venue={data.data.venue} />
+                  <VenueCaption venue={data.data.venue} />
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <Modal title={`${playerName || "Player " + playerId} — ${asPitcher ? "Pitches thrown" : "Pitches seen"}`} onClose={onClose} wide>
+      {body}
     </Modal>
   );
 }
@@ -621,14 +1115,14 @@ function StatsTable({ title, rows, columns, onRowClick }) {
   );
 }
 
-// Appends an Actions column ([Matchup] / YTD / Awards / Draft, optionally
+// Appends an Actions column ([Matchup] / [Pitches] / YTD / Awards / Draft, optionally
 // Transactions) onto a base column set. `role` is "batter" or "pitcher" —
 // passed straight through to the YTD and matchup endpoints so the backend
 // knows which side the player is on. includeTransactions and includeMatchup
 // are opt-in: the game box score (GamePlayersStats) shows Matchup, the
 // Players tab shows Transactions. includeConnections needs a game (the
 // popup compares against that game's roster).
-function withActions(baseColumns, role, onAction, includeTransactions = false, includeMatchup = false, includeConnections = false) {
+function withActions(baseColumns, role, onAction, includeTransactions = false, includeMatchup = false, includeConnections = false, includePitches = false) {
   return [
     ...baseColumns,
     {
@@ -638,6 +1132,9 @@ function withActions(baseColumns, role, onAction, includeTransactions = false, i
         <div className="action-btns">
           {includeMatchup && (
             <button className="mini-btn" onClick={(e) => { e.stopPropagation(); onAction("matchup", r, role); }}>Matchup</button>
+          )}
+          {includePitches && (
+            <button className="mini-btn" onClick={(e) => { e.stopPropagation(); onAction("pitches", r, role); }}>Pitches</button>
           )}
           <button className="mini-btn" onClick={(e) => { e.stopPropagation(); onAction("ytd", r, role); }}>YTD</button>
           <button className="mini-btn" onClick={(e) => { e.stopPropagation(); onAction("awards", r, role); }}>Awards</button>
@@ -656,7 +1153,7 @@ function withActions(baseColumns, role, onAction, includeTransactions = false, i
 
 function GamePlayersStats({ gamePk }) {
   const stats = useApi(`/games/${gamePk}/players-stats`);
-  const [modal, setModal] = useState(null); // {type: 'matchup'|'ytd'|'awards'|'draft'|'connections', id, name, role}
+  const [modal, setModal] = useState(null); // {type: 'matchup'|'pitches'|'ytd'|'awards'|'draft'|'connections', id, name, role}
 
   if (stats.loading) return <Loading />;
   if (stats.error) return <ErrorBox message={stats.error} />;
@@ -679,13 +1176,13 @@ function GamePlayersStats({ gamePk }) {
   return (
     <div>
       <StatsTable title={`${homeTeam} — Batting/Fielding`} rows={homeBatters}
-        columns={withActions(BATTER_FIELDER_COLUMNS, "batter", openModal, false, true, true)} />
+        columns={withActions(BATTER_FIELDER_COLUMNS, "batter", openModal, false, true, true, true)} />
       <StatsTable title={`${homeTeam} — Pitching`} rows={homePitchers}
-        columns={withActions(PITCHER_COLUMNS, "pitcher", openModal, false, true, true)} />
+        columns={withActions(PITCHER_COLUMNS, "pitcher", openModal, false, true, true, true)} />
       <StatsTable title={`${awayTeam} — Batting/Fielding`} rows={awayBatters}
-        columns={withActions(BATTER_FIELDER_COLUMNS, "batter", openModal, false, true, true)} />
+        columns={withActions(BATTER_FIELDER_COLUMNS, "batter", openModal, false, true, true, true)} />
       <StatsTable title={`${awayTeam} — Pitching`} rows={awayPitchers}
-        columns={withActions(PITCHER_COLUMNS, "pitcher", openModal, false, true, true)} />
+        columns={withActions(PITCHER_COLUMNS, "pitcher", openModal, false, true, true, true)} />
 
       {modal?.type === "matchup" && (
         <PlayerMatchupModal playerId={modal.id} playerName={modal.name} gamePk={gamePk} role={modal.role} onClose={() => setModal(null)} />
@@ -701,6 +1198,9 @@ function GamePlayersStats({ gamePk }) {
       )}
       {modal?.type === "connections" && (
         <PlayerConnectionsModal playerId={modal.id} playerName={modal.name} gamePk={gamePk} onClose={() => setModal(null)} />
+      )}
+      {modal?.type === "pitches" && (
+        <PlayerPitchesModal playerId={modal.id} playerName={modal.name} gamePk={gamePk} role={modal.role} onClose={() => setModal(null)} />
       )}
     </div>
   );

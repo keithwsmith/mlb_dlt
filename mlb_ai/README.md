@@ -84,4 +84,4 @@ ollama pull qwen2.5-coder:7b
 [mlb_dlt](https://github.com/keithwsmith/mlb_dlt.git) — MLB Stats API → SQL Server data warehouse
 
 ---
-*Generated 2026-12-18*
+*Generated 2026-12-23*

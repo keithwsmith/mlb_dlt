@@ -147,6 +147,10 @@ final AS (
             WHEN game_type IN ('R') THEN 'Regular Season'
             WHEN game_type IN ('S') THEN 'Spring Training'
             WHEN game_type IN ('P') THEN 'Postseason'
+			WHEN game_type IN ('W') THEN 'World Series'
+            WHEN game_type IN ('L') THEN 'League Championship Series'
+            WHEN game_type IN ('D') THEN 'Division Series'
+			WHEN game_type IN ('F') THEN 'WildCard'
             ELSE 'Other'
         END AS game_type_desc
 

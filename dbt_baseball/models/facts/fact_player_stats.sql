@@ -13,58 +13,62 @@ WITH source_stats AS (
         team__id AS team_id,
         season,
         
-        -- Common fields
-        stat__age AS age,
-        stat__games_played AS games_played,
-        stat__games_started AS games_started,
-        
+        -- The source now splits every stat into batting_stat__,
+        -- pitching_stat__ and fielding_stat__ column families (the old
+        -- shared stat__ columns are gone).
+
+        -- Common fields (taken from whichever family has a value)
+        COALESCE(batting_stat__age, pitching_stat__age, fielding_stat__age) AS age,
+        COALESCE(batting_stat__games_played, pitching_stat__games_played,
+                 fielding_stat__games_played)                               AS games_played,
+        COALESCE(pitching_stat__games_started, fielding_stat__games_started) AS games_started,
+
         -- Batting stats
-        stat__at_bats AS at_bats,
-        stat__runs AS runs,
-        stat__hits AS hits,
-        stat__doubles AS doubles,
-        stat__triples AS triples,
-        stat__home_runs AS home_runs,
-        stat__rbi AS rbi,
-        stat__stolen_bases AS stolen_bases,
-        stat__caught_stealing AS caught_stealing,
-        stat__base_on_balls AS walks,
-        stat__strike_outs AS strikeouts,
-        -- GIDP lives only in the hitting__/pitching__ column families
-        -- (stat__ground_into_double_play is always NULL).
-        hitting__stat__ground_into_double_play AS ground_into_double_play,
-		TRY_CAST(stat__avg AS DECIMAL(5,3)) AS batting_average,
-		TRY_CAST(stat__obp AS DECIMAL(5,3)) AS on_base_percentage,
-		TRY_CAST(stat__slg AS DECIMAL(5,3)) AS slugging_percentage,
-		TRY_CAST(stat__ops AS DECIMAL(5,3)) AS ops,
-        
+        batting_stat__at_bats AS at_bats,
+        batting_stat__runs AS runs,
+        batting_stat__hits AS hits,
+        batting_stat__doubles AS doubles,
+        batting_stat__triples AS triples,
+        batting_stat__home_runs AS home_runs,
+        batting_stat__rbi AS rbi,
+        batting_stat__stolen_bases AS stolen_bases,
+        batting_stat__caught_stealing AS caught_stealing,
+        batting_stat__base_on_balls AS walks,
+        batting_stat__strike_outs AS strikeouts,
+        batting_stat__ground_into_double_play AS ground_into_double_play,
+		TRY_CAST(batting_stat__avg AS DECIMAL(5,3)) AS batting_average,
+		TRY_CAST(batting_stat__obp AS DECIMAL(5,3)) AS on_base_percentage,
+		TRY_CAST(batting_stat__slg AS DECIMAL(5,3)) AS slugging_percentage,
+		TRY_CAST(batting_stat__ops AS DECIMAL(5,3)) AS ops,
+
         -- Pitching stats
-        stat__wins AS wins,
-        stat__losses AS losses,
-		TRY_CAST(stat__era           AS DECIMAL(6,2))  AS era,
-		TRY_CAST(stat__hits_per9_inn AS DECIMAL(6,2))  AS hits_per9_inn,
-		TRY_CAST(stat__whip          AS DECIMAL(6,3))  AS whip,
-		TRY_CAST(stat__fielding      AS DECIMAL(5,3))  AS fielding_percentage,
-        stat__games_finished AS games_finished,
-        stat__saves AS saves,
-        stat__save_opportunities AS save_opportunities,
-        stat__holds AS holds,
-        stat__innings_pitched AS innings_pitched,
-        stat__earned_runs AS earned_runs,
-        stat__strike_outs AS strikeouts_pitched,
-        pitching__stat__ground_into_double_play AS pitching_ground_into_double_play,  -- double plays induced
-        CAST(NULL AS BIGINT) AS hits_allowed,
-        CAST(NULL AS BIGINT) AS runs_allowed,
-        CAST(NULL AS BIGINT) AS home_runs_allowed,
-        CAST(NULL AS BIGINT) AS walks_allowed,
-        
+        pitching_stat__wins AS wins,
+        pitching_stat__losses AS losses,
+		TRY_CAST(pitching_stat__era           AS DECIMAL(6,2))  AS era,
+		TRY_CAST(pitching_stat__hits_per9_inn AS DECIMAL(6,2))  AS hits_per9_inn,
+		TRY_CAST(pitching_stat__whip          AS DECIMAL(6,3))  AS whip,
+		TRY_CAST(fielding_stat__fielding      AS DECIMAL(5,3))  AS fielding_percentage,
+        pitching_stat__games_finished AS games_finished,
+        pitching_stat__saves AS saves,
+        pitching_stat__save_opportunities AS save_opportunities,
+        pitching_stat__holds AS holds,
+        pitching_stat__innings_pitched AS innings_pitched,
+        pitching_stat__earned_runs AS earned_runs,
+        pitching_stat__strike_outs AS strikeouts_pitched,
+        pitching_stat__ground_into_double_play AS pitching_ground_into_double_play,  -- double plays induced
+        -- Formerly NULL placeholders: the pitching family has these now.
+        pitching_stat__hits AS hits_allowed,
+        pitching_stat__runs AS runs_allowed,
+        pitching_stat__home_runs AS home_runs_allowed,
+        pitching_stat__base_on_balls AS walks_allowed,
+
         -- Fielding stats
-        position__code AS position_code,
-        stat__games AS games_at_position,
-        stat__put_outs AS putouts,
-        stat__assists AS assists,
-        stat__errors AS errors,
-        stat__double_plays AS double_plays,
+        fielding_position__code AS position_code,
+        fielding_stat__games AS games_at_position,
+        fielding_stat__put_outs AS putouts,
+        fielding_stat__assists AS assists,
+        fielding_stat__errors AS errors,
+        fielding_stat__double_plays AS double_plays,
         
         -- Source fields
         _dlt_load_id,

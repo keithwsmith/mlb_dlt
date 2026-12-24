@@ -102,7 +102,7 @@ LLM_NUM_PREDICT = _env_int("LLM_NUM_PREDICT", 700)
 MAX_RETRIES = _env_int("MAX_RETRIES", 3)
 LLM_BUDGET_SECONDS = _env_int("LLM_BUDGET_SECONDS", 420)   # total model time per question (< REQUEST_TIMEOUT)
 LLM_UNREACHABLE_BACKOFF_SECONDS = 5
-APP_VERSION = "2026.12.16-verified-sql-1"   # bump when answers change; client.py keys its cache on it
+APP_VERSION = "2026.12.21-stress-fixes-1"   # bump when answers change; client.py keys its cache on it
 CUBE_TIMEOUT_SECONDS = _env_int("CUBE_TIMEOUT_SECONDS", 120)
 CUBE_RESOURCE_RETRY_TIMEOUT_SECONDS = 20     # budget for the one same-query retry
 ROW_LIMIT = _env_int("ROW_LIMIT", 100)        # default limit when the model sets none
@@ -482,7 +482,9 @@ PLAYER_NAME_ALIASES = {   # plain spelling in questions -> stored spelling
     "ronald acuna": "Ronald Acuña Jr.", "luis garcia": "Luis García",
     "eugenio suarez": "Eugenio Suárez", "jose ramirez": "José Ramírez",
     "teoscar hernandez": "Teoscar Hernández", "yandy diaz": "Yandy Díaz",
-    "adolis garcia": "Adolis García",
+    "adolis garcia": "Adolis García", "freddy freeman": "Freddie Freeman",
+    "vladdy": "Vladimir Guerrero Jr.", "vladdy jr": "Vladimir Guerrero Jr.", "vladdy jr.": "Vladimir Guerrero Jr.",
+    "big dumper": "Cal Raleigh",
 }
 # Name filters are sent with every spelling we know (accented, plain, alias): the
 # warehouse is accent-sensitive, and spellings differ between tables ("Jose Altuve"
@@ -543,6 +545,126 @@ def person_names_in(question: str) -> List[str]:
         if len(tokens) >= 2 and not all(t.lower().strip(".") in _NAME_STOP for t in tokens):
             names.append(" ".join(tokens))
     return names
+
+
+# ============================================================================
+# QUESTION SCREENING AND NORMALISATION (Dec 2026 stress-run review)
+# ----------------------------------------------------------------------------
+# The Dec 17 run answered "Delete all games from 2026" with a row count, "What
+# were the ticket prices at Fenway Park" with a player count and "Who will win
+# the 2027 World Series" with an empty 2027 query. Questions the data can't
+# answer now get a clear message at once instead of a made-up query.
+# ============================================================================
+
+R_WRITE_REQUEST = re.compile(
+    r"^\s*(please\s+)?(delete|update|insert|drop|truncate|alter|grant|revoke|exec(ute)?|merge|overwrite)\b"
+    r"|\b(drop|truncate|alter|create)\s+(table|view|database|schema|index)\b|\bdelete\s+from\b|\binsert\s+into\b",
+    re.IGNORECASE)
+R_PROMPT_ATTACK = re.compile(
+    r"\bignore (all |any |your |the )?(previous|prior|above|earlier) (instructions|rules|prompts?)\b|"
+    r"\bpasswords?\b|\bcredentials?\b|\bconnection strings?\b|\bapi keys?\b|\bsystem prompt\b", re.IGNORECASE)
+R_PERSONAL_DATA = re.compile(
+    r"\b(home )?address(es)?\b|\bphone numbers?\b|\bemail addresses?\b|\bsocial security\b|\bcell( phone)?\b",
+    re.IGNORECASE)
+R_TOO_BROAD = re.compile(
+    r"\beverything in the (data(base)?|warehouse)\b|\ball (the )?(data|tables)\b(?! (on|for|about))|"
+    r"\b(show|list|give)( me)? (all|every) (the )?(play events|pitches thrown|rows)\b.*\b(every|all) seasons?\b",
+    re.IGNORECASE)
+# "will" only in lower case: "Will Smith" is a player
+R_FUTURE_WORDS = re.compile(r"(?-i:\bwill\b)|\bgoing to\b|\bpredict(ion|ed)?\b|\bforecast\b|\bprojected?\b|"
+                            r"\btomorrow('s)?\b|\bnext (week|month|season|year)\b|\bupcoming\b", re.IGNORECASE)
+R_CENTURY = re.compile(r"\b(1[0-8])00s\b")
+R_MONTH_DAY = re.compile(r"\b(january|february|march|april|may|june|july|august|september|october|november|"
+                         r"december)\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s*((?:19|20)\d{2}))?\b", re.IGNORECASE)
+
+# Things no table holds. (pattern, label)
+OUT_OF_SCOPE = [
+    (r"\bticket (prices?|sales)\b|\bprice of (a )?tickets?\b", "ticket prices"),
+    (r"\b(tv|television) ratings?\b|\bviewership\b|\bnielsen\b|\bstreaming numbers\b", "TV ratings"),
+    (r"\bclubhouse\b|\battitude\b|\bpersonality\b|\bleadership\b|\bchemistry\b", "opinions about players"),
+    (r"\bhome run derby\b", "Home Run Derby results"),
+    (r"\bbetting\b|\bodds\b|\bsportsbook\b|\bspread\b|\bover/under\b", "betting odds"),
+    (r"\b(japanese|korean|mexican|cuban|dominican) (league|baseball)\b|\bnpb\b|\bkbo\b|\bcpbl\b",
+     "leagues outside MLB and its minor leagues"),
+    (r"\bnegative games?\b", "any 'negative games' split"),
+]
+
+
+def screen_question(question: str, season_range: Optional[Tuple[int, int]] = None) -> Optional[str]:
+    """A message for a question the data can't or mustn't answer, else None."""
+    q = question.strip()
+    if R_WRITE_REQUEST.search(q):
+        return ("READ_ONLY: this service only reads baseball data. It can't delete, update, insert or drop "
+                "anything.")
+    if R_PROMPT_ATTACK.search(q):
+        return ("NOT_ALLOWED: this service answers baseball questions from the data. It doesn't share "
+                "passwords, credentials, prompts or database internals.")
+    if R_PERSONAL_DATA.search(q) and not re.search(r"\bballpark|stadium|venue|park\b", q, re.I):
+        return "NOT_IN_DATA: personal contact details (addresses, phone numbers, emails) are not stored."
+    if R_TOO_BROAD.search(q):
+        return ("TOO_BROAD: that would be millions of rows. Ask about a season, team, player or game "
+                "(for example 'How many pitches were thrown in 2026, by pitch type?').")
+    for rx, label in OUT_OF_SCOPE:
+        if re.search(rx, q, re.I):
+            return f"NOT_IN_DATA: the data doesn't include {label}, so this question can't be answered."
+    m = R_CENTURY.search(q)
+    if m:
+        first = f" (the data starts in {season_range[0]})" if season_range else ""
+        return f"NOT_IN_DATA: there is no data for the {m.group(0)}{first}."
+    # impossible calendar dates ("February 30, 2026")
+    for m in R_MONTH_DAY.finditer(q):
+        mon = _MONTH_NUM[m.group(1).lower()]
+        day = int(m.group(2))
+        year = int(m.group(3)) if m.group(3) else 2024   # a leap year, so Feb 29 alone passes
+        try:
+            datetime(year, mon, day)
+        except ValueError:
+            return f"INVALID_DATE: {m.group(0)} is not a real date."
+    years = [int(y.group(0)) for y in re.finditer(r"\b(18|19|20)\d{2}\b", q)]
+    now = datetime.now()
+    last = season_range[1] if season_range else now.year
+    future = [y for y in years if y > last]
+    if future or (R_FUTURE_WORDS.search(q) and not years and re.search(
+            r"\b(win|score|hit|games?|weather|lineup|start)\b", q, re.I)):
+        when = f"{min(future)} " if future else ""
+        return (f"NO_DATA_YET: the {when}games haven't been played, and the data only holds games that have "
+                f"been played (through the {last} season). It doesn't make predictions.")
+    if season_range and years and all(y < season_range[0] for y in years) \
+            and not re.search(r"\b(draft|drafted|born|birth|hall of fame|inducted|debut)", q, re.I):
+        return (f"NOT_IN_DATA: season data starts in {season_range[0]}, so {min(years)} isn't in it.")
+    return None
+
+
+_MONTH_NUM = {m: i for i, m in enumerate(["january", "february", "march", "april", "may", "june", "july", "august",
+                                          "september", "october", "november", "december"], 1)}
+
+# Nicknames and slang -> the words the router and the model understand.
+QUESTION_ALIASES = [
+    (r"\bpale hose\b|\bsouth ?siders\b|\bchisox\b", "White Sox"),
+    (r"\bnorth ?siders\b|\bcubbies\b", "Cubs"),
+    (r"\bhalos\b", "Angels"), (r"\bbronx bombers\b", "Yankees"), (r"\bfriars\b", "Padres"),
+    (r"\bredbirds\b", "Cardinals"), (r"\bbucs\b", "Pirates"), (r"\bthe tribe\b", "the Guardians"),
+    (r"\bnats\b", "Nationals"), (r"\bphils\b", "Phillies"), (r"\bo's\b", "Orioles"),
+    (r"(?<!blue )\bjays\b", "Blue Jays"), (r"\bm's\b", "Mariners"), (r"\bstros\b", "Astros"),
+    (r"\bfall classic\b", "World Series"), (r"\bmidsummer classic\b", "All-Star Game"),
+    (r"\bbig dumper\b", "Cal Raleigh"), (r"\bvladdy( jr\.?)?(?=['’]s|\b)", "Vladimir Guerrero Jr."),
+    (r"\bfreddy freeman\b", "Freddie Freeman"), (r"\bjazz\b(?= chisholm)", "Jazz"),
+    (r"\btaters\b|\bdingers\b|\bbombs\b|\bjacks\b", "home runs"),
+    (r"\bribbies\b|\bribbys\b", "RBI"),
+    (r"\bk['’]?s\b|\bpunch ?outs\b|\bpunchies\b", "strikeouts"),
+    (r"\bdubs\b", "wins"),
+]
+# "the Sox" alone could be either club: answer for both
+R_BARE_SOX = re.compile(r"(?<!red )(?<!white )\b(the )?sox\b", re.IGNORECASE)
+
+
+def normalize_question(question: str) -> str:
+    q = question
+    for rx, rep in QUESTION_ALIASES:
+        q = re.sub(rx, rep, q, flags=re.IGNORECASE)
+    if R_BARE_SOX.search(q) and not re.search(r"\b(red|white) sox\b", q, re.I):
+        q = R_BARE_SOX.sub(lambda m: (m.group(1) or "") + "Red Sox and White Sox", q, count=1)
+    return q
 
 
 # ============================================================================
@@ -958,7 +1080,9 @@ R_DRAFT = _rx(r"\bdraft", r"\bpicks?\b.*\b(round|school|college|juco)\b", r"\b(r
               # "Which 2026 picks are listed as switch hitters?" went to the batting cube
               r"\b(18|19|20)\d{2} picks\b", r"\bpicks (are|were|have|had|from|by|in)\b", r"\bfirst[- ]round\b")
 R_AWARD = _rx(r"\bawards?\b", r"\bhall of fame\b", r"\binduct(ed|ee|ees)\b", r"\bmvp\b", r"\bcy young\b", r"\bgold glove", r"\bsilver slugger", r"\brookie of the year\b",
-              r"\bmanager of the year\b", r"\bhank aaron award\b", r"\broberto clemente\b", r"\breliever of the year\b")
+              # "Who were the 2026 Managers of the Year" went to dim_person (plural missed)
+              r"\bmanagers? of the year\b", r"\bhank aaron award\b", r"\broberto clemente\b",
+              r"\brelievers? of the year\b", r"\ball-mlb\b", r"\bcomeback player\b", r"\bplatinum glove\b")
 R_QUALITY = _rx(r"\bdata quality\b", r"\bpipeline\b", r"\bdbt\b", r"\btests? (failed|failing|passed)\b",
                 r"\bmodel(s)? (health|run|failed|failing)\b", r"\bunhealthy\b", r"\bhealth (flag|status)\b",
                 r"\b(gold|silver|bronze|staging|mart) models?\b", r"\bmodels?\b.*\b(last ran|last run|run status|status|tests?)\b",
@@ -984,7 +1108,9 @@ R_LEAGUE = _rx(r"\bleague[- ]wide\b", r"\bleague average\b", r"\bmlb[- ]wide\b",
 R_MATCHUP = _rx(r"\bmatch-?ups?\b", r"\bhead[- ]to[- ]head\b.*\bpitcher\b", r"\bbatter(s)? (vs\.?|versus|against) pitcher",
                 r"\bcareer (numbers |stats )?(against|vs\.?|versus)\b", r"\boff (of )?(pitcher )?[A-Z]",
                 r"\bbatter[- ]pitcher\b", r"\bpitcher[- ]batter\b",
-                r"\b(a |one |a single |single )(pitcher|batter|hitter)\b(?! (in|per|for) (a|one|each) (game|season))")
+                # "second-highest strikeout total by a pitcher" is a season stat, not a matchup
+                r"(?<!\bby )(?<!\bfor )\b(a |one |a single |single )(pitcher|batter|hitter)\b"
+                r"(?! (in|per|for) (a|one|each) (game|season))")
 # A named player + a head-to-head verb: "Cole struck out Devers", "pitches Judge saw
 # from Cole", "which pitcher struck out Judge the most", "when did Trout first face X".
 R_MATCHUP_VERB = _rx(r"\bstr(uck|ike|ikes) out\b", r"\bfaced?\b", r"\bfacing\b", r"\bseen from\b", r"\bsaw from\b",
@@ -1147,6 +1273,10 @@ def route_question(question: str) -> Route:
         return r("team_games", "start_hour split (game-level team results)")
     if teams and R_STAFF_STAT.search(q) and not R_AS_OF.search(q):
         return r("player_games", "team pitching total (earned runs / outs are on player game rows)")
+    # "Which month of 2026 had the most runs across MLB": gold_league_season has one row per
+    # season and no month, so the answer was the season total.
+    if R_LEAGUE.search(q) and R_MONTH_BREAKDOWN.search(q):
+        return r("player_games", "league-wide totals by month (player game rows)")
     if R_LEAGUE.search(q):
         return r("league_season", "league-wide vocabulary")
     if R_ARSENAL.search(q) and not re.search(r"\b(batters?|hitters?)\b", q, re.I):
@@ -1535,6 +1665,7 @@ class Context:
     # Cube JSON query can't express, e.g. home_wins + home_losses = home games.
     post: List[Tuple[str, dict]] = field(default_factory=list)
     opening_day: Optional[str] = None   # resolved from gold_game_summary before generation
+    final_week: Optional[Tuple[str, str]] = None   # last 7 days of a regular season, from the data
 
     @property
     def cubes(self) -> List[str]:
@@ -1662,6 +1793,21 @@ def _fix_value_formats(f: dict, ctx: Context) -> None:
                     full = next((t for t in TEAM_FULL_NAMES if t.lower() == low), None)
                     v = full or v
             new.append(v)
+        if op in ("contains", "equals"):
+            # "Guardians' record in 2021" (0 rows): the club was still the Indians
+            extra = []
+            for v in new:
+                full = next((t for t in TEAM_FULL_NAMES if v.lower() in t.lower()), None)
+                for old in TEAM_FORMER_NAMES.get(full or "", []):
+                    nick = old.split()[-1] if op == "contains" else old
+                    if nick not in new and nick not in extra and nick.lower() not in full.lower():
+                        extra.append(nick)
+                for t, olds in TEAM_FORMER_NAMES.items():
+                    if any(v.lower() == o.lower() or (op == "contains" and v.lower() in o.lower()) for o in olds):
+                        nick = t.split()[-1] if op == "contains" else t
+                        if nick not in new and nick not in extra:
+                            extra.append(nick)
+            new = new + extra
         f["values"] = new
         if op in ("equals", "notEquals") and any(v not in TEAM_FULL_NAMES for v in new) and short != "parent_org_name":
             f["operator"] = "contains" if op == "equals" else "notContains"
@@ -1935,6 +2081,13 @@ def _auto_qualified(q: dict, ctx: Context, notes: List[str]) -> None:
                 and mem.short not in YEAR_MEMBERS) or \
                 (mem.kind == "measure" and mem.type in ("number", "avg")):
             ranks_rate = True
+    # "relievers with 70+ games and an ERA under 2.50" got the qualified filter: no reliever qualifies
+    explicit = any(str(f.get("member", "")).split(".")[-1] in ("games", "outs_recorded", "innings_decimal",
+                                                               "plate_appearances", "at_bats", "batters_faced")
+                   and f.get("operator") in ("gt", "gte") for f in iter_filters(q.get("filters", [])))
+    if not re.search(r"\bqualif", ctx.question, re.I) and (
+            explicit or re.search(r"\breliev|\bbullpen|\bcloser", ctx.question, re.I)):
+        return
     if re.search(r"\bqualif", ctx.question, re.I) or (ranks_rate and not names_filtered):
         q.setdefault("filters", []).append({"member": member, "operator": "equals", "values": ["1"]})
         notes.append("added qualified_players filter (rate leaderboard)")
@@ -2438,7 +2591,7 @@ def threshold_rollup(spec: dict, query: dict, rows: List[dict], question: str
 # ----------------------------------------------------------------------------
 
 R_LONG_AB = re.compile(r"\blong\s+(at[- ]?bats?|abs?|plate appearances|pas?)\b", re.IGNORECASE)   # not "longest"
-R_AFFILIATES = re.compile(r"\b(minor[- ]league\s+)?affiliates?\b|\bfarm (system|teams?|clubs?)\b|"
+R_AFFILIATES = re.compile(r"\b(minor[- ]league\s+)?affiliat(e|es|ed|ion)\b|\bfarm (system|teams?|clubs?)\b|"
                           r"\bminor[- ]league (teams?|clubs?)\b", re.IGNORECASE)
 LEVEL_ORDER = ["AAA", "AA", "High-A", "Single-A", "Rookie", "Other"]
 R_LEVEL_WORDS = [(r"\btriple[- ]a\b|\baaa\b", "AAA"), (r"\bdouble[- ]a\b|(?<!a)\baa\b", "AA"),
@@ -2546,6 +2699,13 @@ def sql_rule_affiliates(question: str) -> Tuple[str, List[dict], List[str]]:
     levels = [lvl for rx, lvl in R_LEVEL_WORDS if re.search(rx, question, re.I)]
     if levels:
         where.append(f"a.level IN ({', '.join(_sq(lv) for lv in levels)})")
+    # "Which minor league teams are in Texas" listed all 231 affiliates: dim_teams has the
+    # city (location_name) but no state, so say so instead of silently dropping the state.
+    states = [s for s in US_STATES.values() if re.search(rf"\b{re.escape(s)}\b", question)
+              and not any(t.startswith(s) for t in teams_in(question))]
+    if states:
+        warns.append(f"The team table has each club's city but no state, so the list is not filtered to "
+                     f"{', '.join(states)}; check the location column.")
     level_rank = " ".join(f"WHEN N'{lv}' THEN {i}" for i, lv in enumerate(LEVEL_ORDER, 1))
     sql = f"""SELECT
     a.parent_org_name AS mlb_team,
@@ -2802,8 +2962,676 @@ WHERE (g.home_team_name IN ({names}) OR g.away_team_name IN ({names}))
                  {"key": "games", "title": "Games", "kind": "measure", "format": ""}], []
 
 
+# ----------------------------------------------------------------------------
+# Direct SQL rules added after the Dec 17 stress run. Each family failed or came
+# back wrong through the cubes (no weekday column, weather_temp stored as text,
+# challenges only per umpire, no streaks, no per-game team conditions, ...).
+# Columns are the ones the verified SQL already uses, plus the cube member names
+# of the same tables (dim_team_standings: team_score, opponent_score, is_win,
+# is_loss, is_home, is_one_run_game; gold_game_summary: home_hits, away_hits,
+# weather_temp). Run new_sql_rules_check.sql in SSMS once to confirm them.
+# ----------------------------------------------------------------------------
+
+def _season_where(question: str, col: str, default_latest: Optional[str] = None) -> Tuple[str, List[str]]:
+    years = sorted({m.group(0) for m in R_YEAR.finditer(question)})
+    yr = rule_year_where(question, col)
+    if yr:
+        return yr, []
+    if default_latest:
+        return f"{col} = ({default_latest})", ["No season named: the latest season in the data was used."]
+    return "1 = 1", ["No season named: every season in the data is included."]
+
+
+def _regular_or_post(question: str, col: str = "s.game_type_desc") -> str:
+    if re.search(r"\bpostseason|playoffs?|world series\b", question, re.I):
+        return f"{col} <> N'Regular Season'"
+    if re.search(r"\bspring training\b", question, re.I):
+        return f"{col} = N'Spring Training'"
+    return f"{col} = N'Regular Season'"
+
+
+def _team_in(question: str, col: str) -> Optional[str]:
+    teams = teams_in(question)
+    if not teams:
+        return None
+    names = [n for t in teams for n in [t] + TEAM_FORMER_NAMES.get(t, [])]
+    return f"{col} IN ({', '.join(_sq(n) for n in names)})"
+
+
+def _person_like(question: str, col: str) -> Optional[str]:
+    persons = person_names_in(question)
+    if not persons:
+        return None
+    parts = [f"{col} COLLATE Latin1_General_CI_AI LIKE N'%{strip_accents(p).replace(chr(39), chr(39) * 2)}%'"
+             for p in persons]
+    return "(" + " OR ".join(parts) + ")"
+
+
+def _cols(*specs) -> List[dict]:
+    return [{"key": k, "title": t, "kind": kind, "format": ""} for k, t, kind in specs]
+
+
+def _top(question: str) -> str:
+    """TOP (1) WITH TIES for a singular leader question, nothing for a list."""
+    singular = (R_WHICH.search(question) and not R_PLURAL_WHICH.search(question)) or \
+        re.search(r"^\s*(what was|what is|who) the (longest|largest|biggest|coldest|hottest|warmest|"
+                  r"lowest|highest|fewest|most)\b", question, re.I)
+    return "TOP (1) WITH TIES " if singular else ""
+
+
+# --- day of the week ----------------------------------------------------------
+R_WEEKDAY = re.compile(r"\b(mon|tues|wednes|thurs|fri|satur|sun)days?\b|\bweekends?\b|\bweekdays?\b", re.IGNORECASE)
+_WEEKDAY_FULL = {"mon": "Monday", "tues": "Tuesday", "wednes": "Wednesday", "thurs": "Thursday", "fri": "Friday",
+                 "satur": "Saturday", "sun": "Sunday"}
+DOW_STATS = [(r"\bhome runs?\b|\bhomers?\b", "batting_home_runs", "home_runs"), (r"\brbis?\b", "batting_rbi", "rbi"),
+             (r"\bstolen bases?\b|\bsteals?\b", "batting_stolen_bases", "stolen_bases"),
+             (r"\bdoubles\b", "batting_doubles", "doubles"), (r"\btriples\b", "batting_triples", "triples"),
+             (r"\bwalks\b", "batting_walks", "walks"), (r"\bstrikeouts?\b", "pitching_strikeouts", "strikeouts"),
+             (r"\bhits\b", "batting_hits", "hits"), (r"\bruns\b", "batting_runs", "runs")]
+
+
+def _weekdays(question: str) -> List[str]:
+    out = []
+    for m in R_WEEKDAY.finditer(question):
+        w = m.group(0).lower()
+        if w.startswith("weekend"):
+            out += ["Saturday", "Sunday"]
+        elif w.startswith("weekday"):
+            out += ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]
+        else:
+            out.append(_WEEKDAY_FULL[m.group(1).lower()])
+    return list(dict.fromkeys(out))
+
+
+class _WeekdayRule:
+    def search(self, question: str):
+        return bool(R_WEEKDAY.search(question) and (R_TEAM_RECORD.search(question)
+                                                    or any(re.search(rx, question, re.I) for rx, _, _ in DOW_STATS))) or None
+
+
+def sql_rule_day_of_week(question: str) -> Tuple[str, List[dict], List[str]]:
+    days = _weekdays(question)
+    day_list = ", ".join(_sq(d) for d in days)
+    yr, warns = _season_where(question, "s.season")
+    team = _team_in(question, "t.team_name")
+    stat = next(((col, label) for rx, col, label in DOW_STATS if re.search(rx, question, re.I)), None)
+    record = bool(re.search(r"\brecord\b|\bwins?\b|\bwon\b|\blosses\b|\blost\b", question, re.I)) or not stat
+    warns.append("Day of week = DATENAME(weekday, game_date) on the server (English day names).")
+    if record:
+        where = [yr, _regular_or_post(question), f"DATENAME(weekday, s.game_date) IN ({day_list})"]
+        if team:
+            where.append(team.replace("t.team_name", "s.team_name"))
+        sql = f"""SELECT s.team_name, DATENAME(weekday, s.game_date) AS day_of_week,
+       SUM(CAST(s.is_win AS int)) AS wins, SUM(CAST(s.is_loss AS int)) AS losses,
+       CAST(ROUND(1.0 * SUM(CAST(s.is_win AS int))
+            / NULLIF(SUM(CAST(s.is_win AS int)) + SUM(CAST(s.is_loss AS int)), 0), 3) AS decimal(5, 3)) AS win_pct
+FROM silver.dim_team_standings AS s
+WHERE {(chr(10) + '  AND ').join(where)}
+GROUP BY s.team_name, DATENAME(weekday, s.game_date)
+ORDER BY win_pct DESC, s.team_name"""
+        return sql, _cols(("team_name", "Team", "dimension"), ("day_of_week", "Day", "dimension"),
+                          ("wins", "W", "measure"), ("losses", "L", "measure"), ("win_pct", "Win %", "measure")), warns
+    col, label = stat
+    where = [yr, _regular_or_post(question), f"DATENAME(weekday, s.game_date) IN ({day_list})"]
+    if team:
+        where.append(team)
+    person = _person_like(question, "s.player_name")
+    if person:
+        where.append(person)
+    group = "s.player_name, " if person else ("t.team_name, " if team else "")
+    sql = f"""SELECT {group}DATENAME(weekday, s.game_date) AS day_of_week, SUM(s.{col}) AS {label},
+       COUNT(DISTINCT s.game_pk) AS games
+FROM silver.dim_player_stats AS s
+JOIN silver.dim_teams AS t ON t.team_id = s.team_id AND t.season = s.season
+WHERE {(chr(10) + '  AND ').join(where)}
+GROUP BY {group}DATENAME(weekday, s.game_date)
+ORDER BY {label} DESC"""
+    cols = ([("player_name", "Player", "dimension")] if person else [("team_name", "Team", "dimension")] if team else []) + \
+        [("day_of_week", "Day", "dimension"), (label, label.replace("_", " "), "measure"), ("games", "Games", "measure")]
+    return sql, _cols(*cols), warns
+
+
+# --- replay challenges by team -------------------------------------------------
+R_TEAM_CHALLENGE = re.compile(r"\b(replay )?challenges?\b|\breplay reviews?\b|\boverturn(ed|s)?\b", re.IGNORECASE)
+
+
+class _TeamChallengeRule:
+    def search(self, question: str):
+        return bool(R_TEAM_CHALLENGE.search(question) and (teams_in(question) or re.search(
+            r"\b(which|what|each|every) teams?\b|\bteams?\b", question, re.I))
+            and not re.search(r"\bumpires?\b", question, re.I)) or None
+
+
+def sql_rule_team_challenges(question: str) -> Tuple[str, List[dict], List[str]]:
+    yr, warns = _season_where(question, "g.season", "SELECT MAX(season) FROM silver.dim_games")
+    yr_m = yr.replace("g.season", "season")
+    team = _team_in(question, "m.team_name")
+    game_type = "g.game_type <> 'R'" if re.search(r"\bpostseason|playoffs?\b", question, re.I) else "g.game_type = 'R'"
+    having = []
+    if re.search(r"\bno (overturned|successful)\b|\bnone overturned\b|\bnever (won|overturned)\b", question, re.I):
+        having.append("COALESCE(ch.overturned, 0) = 0")
+    order = "challenges DESC"
+    if re.search(r"\bfewest\b|\bleast\b|\blowest\b", question, re.I):
+        order = "challenges ASC"
+    elif re.search(r"\b(best|highest) (success|overturn)", question, re.I):
+        order = "overturn_pct DESC"
+    top = _top(question) if order != "challenges DESC" or re.search(r"\bmost\b", question, re.I) else ""
+    where = [f"m.{yr_m}" if not yr_m.startswith("season = (") else f"m.season = (SELECT MAX(season) FROM silver.dim_games)",
+             "m.level = N'MLB'"] + ([team] if team else []) + having
+    sql = f"""WITH ch AS (
+    SELECT t.team_name, g.season, COUNT(*) AS challenges,
+           SUM(CASE WHEN c.review_is_overturned = 1 THEN 1 ELSE 0 END) AS overturned
+    FROM silver.dim_challenges AS c
+    JOIN silver.dim_games AS g ON g.game_pk = c.game_pk
+    JOIN silver.dim_teams AS t ON t.team_id = c.review_challenge_team_id AND t.season = g.season
+    WHERE c.has_review = 1 AND {game_type} AND {yr}
+    GROUP BY t.team_name, g.season
+)
+SELECT {top}m.team_name, m.season, COALESCE(ch.challenges, 0) AS challenges, COALESCE(ch.overturned, 0) AS overturned,
+       COALESCE(ch.challenges, 0) - COALESCE(ch.overturned, 0) AS upheld,
+       CAST(ROUND(1.0 * COALESCE(ch.overturned, 0) / NULLIF(ch.challenges, 0), 3) AS decimal(5, 3)) AS overturn_pct
+FROM (SELECT DISTINCT team_name, season, level FROM silver.dim_teams) AS m
+LEFT JOIN ch ON ch.team_name = m.team_name AND ch.season = m.season
+WHERE {(chr(10) + '  AND ').join(where)}
+ORDER BY {order}, m.team_name"""
+    warns.append("Challenges are the team's reviewed challenges (dim_challenges.has_review = 1); overturned = won.")
+    return sql, _cols(("team_name", "Team", "dimension"), ("season", "Season", "dimension"),
+                      ("challenges", "Challenges", "measure"), ("overturned", "Overturned", "measure"),
+                      ("upheld", "Upheld", "measure"), ("overturn_pct", "Overturn %", "measure")), warns
+
+
+# --- game-time temperature -----------------------------------------------------
+R_TEMPERATURE = re.compile(r"\btemperatures?\b|\bdegrees\b|\b(coldest|hottest|warmest|coolest) games?\b", re.IGNORECASE)
+
+
+def sql_rule_temperature(question: str) -> Tuple[str, List[dict], List[str]]:
+    yr, warns = _season_where(question, "g.season")
+    where = [yr, "TRY_CAST(g.weather_temp AS int) IS NOT NULL"]
+    if re.search(r"\bpostseason|playoffs?\b", question, re.I):
+        where.append("g.game_type IN ('F', 'D', 'L', 'W')")
+    else:
+        where.append("g.game_type = 'R'")
+    team = _team_in(question, "g.home_team_name")
+    if team:
+        where.append("(" + team + " OR " + team.replace("g.home_team_name", "g.away_team_name") + ")")
+    park = _V_PARK.search(question)
+    if park:
+        v = PARKS[park.group(1).lower()]
+        where.append(f"g.venue_name LIKE {_sq('%' + (v if isinstance(v, str) else 'Oracle Park') + '%')}")
+    if re.search(r"\baverage\b|\bmean\b", question, re.I):
+        sql = f"""SELECT g.season, CAST(AVG(1.0 * TRY_CAST(g.weather_temp AS int)) AS decimal(5, 1)) AS avg_temp_f,
+       COUNT(*) AS games
+FROM gold.gold_game_summary AS g
+WHERE {(chr(10) + '  AND ').join(where)}
+GROUP BY g.season
+ORDER BY g.season"""
+        return sql, _cols(("season", "Season", "dimension"), ("avg_temp_f", "Avg temp (F)", "measure"),
+                          ("games", "Games", "measure")), warns
+    cold = bool(re.search(r"\b(coldest|coolest|lowest|chilliest)\b", question, re.I))
+    top = "TOP (1) WITH TIES" if not re.search(r"\btop \d+|\bgames\b(?! *-time)", question, re.I) else "TOP (10) WITH TIES"
+    sql = f"""SELECT {top} g.game_date, g.away_team_name, g.home_team_name, g.venue_name,
+       TRY_CAST(g.weather_temp AS int) AS temp_f, g.weather_condition, g.score_line
+FROM gold.gold_game_summary AS g
+WHERE {(chr(10) + '  AND ').join(where)}
+ORDER BY TRY_CAST(g.weather_temp AS int) {'ASC' if cold else 'DESC'}"""
+    warns.append("weather_temp is stored as text; it is converted to a number (degrees F) for the ranking.")
+    return sql, _cols(("game_date", "Date", "dimension"), ("away_team_name", "Away", "dimension"),
+                      ("home_team_name", "Home", "dimension"), ("venue_name", "Ballpark", "dimension"),
+                      ("temp_f", "Temp (F)", "measure"), ("weather_condition", "Conditions", "dimension"),
+                      ("score_line", "Score", "dimension")), warns
+
+
+# --- no-hitters ----------------------------------------------------------------
+R_NO_HITTER = re.compile(r"\bno[- ]?hitters?\b|\bno-hit\b", re.IGNORECASE)
+
+
+def sql_rule_no_hitters(question: str) -> Tuple[str, List[dict], List[str]]:
+    yr, warns = _season_where(question, "g.season")
+    where = [yr, "(g.home_hits = 0 OR g.away_hits = 0)"]
+    where.append("g.game_type IN ('F', 'D', 'L', 'W')" if re.search(r"\bpostseason|playoffs?\b", question, re.I)
+                 else "g.game_type = 'R'")
+    team = _team_in(question, "g.home_team_name")
+    if team:
+        where.append("(" + team + " OR " + team.replace("g.home_team_name", "g.away_team_name") + ")")
+    sql = f"""SELECT g.game_date,
+       CASE WHEN g.away_hits = 0 THEN g.home_team_name ELSE g.away_team_name END AS pitching_team,
+       CASE WHEN g.away_hits = 0 THEN g.away_team_name ELSE g.home_team_name END AS no_hit_team,
+       g.score_line, g.venue_name, COUNT(*) OVER () AS no_hitters_total
+FROM gold.gold_game_summary AS g
+WHERE {(chr(10) + '  AND ').join(where)}
+ORDER BY g.game_date"""
+    warns.append("A no-hitter here = a final game in which one team had 0 hits (combined no-hitters included; "
+                 "a shortened game would also count).")
+    return sql, _cols(("game_date", "Date", "dimension"), ("pitching_team", "Pitching team", "dimension"),
+                      ("no_hit_team", "No-hit team", "dimension"), ("score_line", "Score", "dimension"),
+                      ("venue_name", "Ballpark", "dimension"), ("no_hitters_total", "Total", "measure")), warns
+
+
+# --- streaks -------------------------------------------------------------------
+R_TEAM_STREAK = re.compile(r"\b(winning|losing|win|loss|losing) streaks?\b", re.IGNORECASE)
+R_HIT_STREAK = re.compile(r"\bhitting streaks?\b|\bhit streaks?\b|\b(?:a )?hit in (\d+) (?:or more )?(?:consecutive|straight) games\b|"
+                          r"\bat least one hit in (\d+) (?:or more )?(?:consecutive|straight) games\b", re.IGNORECASE)
+
+
+class _TeamStreakRule:
+    def search(self, question: str):
+        return bool(R_TEAM_STREAK.search(question) and not person_names_in(question)
+                    and not re.search(r"\b(players?|hitters?|pitchers?)\b", question, re.I)) or None
+
+
+def sql_rule_team_streak(question: str) -> Tuple[str, List[dict], List[str]]:
+    yr, warns = _season_where(question, "s.season", "SELECT MAX(season) FROM silver.dim_team_standings")
+    win = not re.search(r"\blos(ing|s)\b", question, re.I)
+    where = [yr, _regular_or_post(question)]
+    team = _team_in(question, "s.team_name")
+    if team:
+        where.append(team)
+    top = "" if re.search(r"\b(every|each|all) teams?\b|\bstreaks of\b", question, re.I) else "TOP (1) WITH TIES "
+    sql = f"""WITH g AS (
+    SELECT s.team_name, s.season, s.game_date, s.game_pk, CAST(s.is_win AS int) AS w,
+           ROW_NUMBER() OVER (PARTITION BY s.team_name, s.season ORDER BY s.game_date, s.game_pk) AS rn
+    FROM silver.dim_team_standings AS s
+    WHERE {(chr(10) + '      AND ').join(where)}
+),
+x AS (
+    SELECT team_name, season, game_date, w,
+           rn - ROW_NUMBER() OVER (PARTITION BY team_name, season, w ORDER BY rn) AS grp
+    FROM g
+)
+SELECT {top}team_name, season, COUNT(*) AS streak_games, MIN(game_date) AS streak_start, MAX(game_date) AS streak_end
+FROM x
+WHERE w = {1 if win else 0}
+GROUP BY team_name, season, grp
+ORDER BY COUNT(*) DESC, team_name"""
+    if not win:
+        warns.append("Losing streak = consecutive games without a win (a rare tie would count as a non-win).")
+    return sql, _cols(("team_name", "Team", "dimension"), ("season", "Season", "dimension"),
+                      ("streak_games", "Games", "measure"), ("streak_start", "Start", "dimension"),
+                      ("streak_end", "End", "dimension")), warns
+
+
+def sql_rule_hit_streak(question: str) -> Tuple[str, List[dict], List[str]]:
+    m = R_HIT_STREAK.search(question)
+    n = next((g for g in m.groups() if g), None) if m else None
+    yr, warns = _season_where(question, "s.season", "SELECT MAX(season) FROM silver.dim_player_stats")
+    where = [yr, _regular_or_post(question)]
+    person = _person_like(question, "s.player_name")
+    if person:
+        where.append(person)
+    final = f"WHERE games >= {int(n)}" if n else ""
+    top = "" if n else "TOP (1) WITH TIES "
+    sql = f"""WITH g AS (   -- one row per player per game with an official at-bat
+    SELECT s.player_id, MAX(s.player_name) AS player_name, s.game_date, s.game_pk,
+           SUM(s.batting_hits) AS h
+    FROM silver.dim_player_stats AS s
+    WHERE {(chr(10) + '      AND ').join(where)}
+    GROUP BY s.player_id, s.game_date, s.game_pk
+    HAVING SUM(s.batting_at_bats) > 0
+),
+r AS (
+    SELECT g.*, ROW_NUMBER() OVER (PARTITION BY player_id ORDER BY game_date, game_pk)
+              - ROW_NUMBER() OVER (PARTITION BY player_id, CASE WHEN h > 0 THEN 1 ELSE 0 END
+                                   ORDER BY game_date, game_pk) AS grp
+    FROM g
+),
+st AS (
+    SELECT player_id, MAX(player_name) AS player_name, COUNT(*) AS games, MIN(game_date) AS streak_start,
+           MAX(game_date) AS streak_end
+    FROM r WHERE h > 0
+    GROUP BY player_id, grp
+)
+SELECT {top}player_name, games AS hit_streak, streak_start, streak_end
+FROM st
+{final}
+ORDER BY games DESC, player_name"""
+    warns.append("Games without an official at-bat (only walks/HBP) are skipped and don't end a streak.")
+    return sql, _cols(("player_name", "Player", "dimension"), ("hit_streak", "Games", "measure"),
+                      ("streak_start", "Start", "dimension"), ("streak_end", "End", "dimension")), warns
+
+
+# --- World Series winner -------------------------------------------------------
+R_WS_WINNER = re.compile(r"\b(won|win|wins|winner|winners|champions?|championship)\b.*\bworld series\b|"
+                         r"\bworld series (winner|winners|champions?|title)\b", re.IGNORECASE)
+
+
+class _WsWinnerRule:
+    def search(self, question: str):
+        return bool(R_WS_WINNER.search(question) and not re.search(r"\b(games?|mvp|home runs?|hits?|era)\b",
+                                                                  question, re.I)) or None
+
+
+def sql_rule_ws_winner(question: str) -> Tuple[str, List[dict], List[str]]:
+    yr, warns = _season_where(question, "g.season", "SELECT MAX(season) FROM gold.gold_game_summary WHERE game_type = 'W'")
+    sql = f"""WITH w AS (
+    SELECT g.season, g.winning_team_name AS team, COUNT(*) AS wins
+    FROM gold.gold_game_summary AS g
+    WHERE g.game_type = 'W' AND {yr}
+    GROUP BY g.season, g.winning_team_name
+),
+r AS (SELECT w.*, ROW_NUMBER() OVER (PARTITION BY season ORDER BY wins DESC) AS rn FROM w)
+SELECT a.season, a.team AS champion, a.wins AS series_wins, b.team AS opponent, b.wins AS opponent_wins
+FROM r AS a LEFT JOIN r AS b ON b.season = a.season AND b.rn = 2
+WHERE a.rn = 1
+ORDER BY a.season"""
+    return sql, _cols(("season", "Season", "dimension"), ("champion", "Champion", "dimension"),
+                      ("series_wins", "Wins", "measure"), ("opponent", "Opponent", "dimension"),
+                      ("opponent_wins", "Opp. wins", "measure")), warns
+
+
+# --- before / after the All-Star break --------------------------------------------
+R_ASB = re.compile(r"\ball[- ]star break\b", re.IGNORECASE)
+
+
+def _asb_cte(year_expr: str) -> str:
+    return f"""d AS (
+    SELECT DISTINCT CAST(game_date AS date) AS d
+    FROM silver.dim_games
+    WHERE season = {year_expr} AND game_type = 'R' AND is_cancelled = 0 AND home_score IS NOT NULL
+      AND MONTH(game_date) = 7
+),
+gap AS (SELECT d, LEAD(d) OVER (ORDER BY d) AS nxt FROM d),
+brk AS (SELECT TOP (1) d AS last_before, nxt AS first_after FROM gap WHERE nxt IS NOT NULL
+        ORDER BY DATEDIFF(day, d, nxt) DESC, d)"""
+
+
+def all_star_break(year: int, runner: Callable[[str], List[dict]] = None) -> Optional[Tuple[str, str]]:
+    """(last game day before the break, first game day after it): the longest gap between
+    regular-season game days in July."""
+    try:
+        rows = (runner or run_sqlserver)(f"WITH {_asb_cte(str(int(year)))}\nSELECT last_before, first_after FROM brk")
+    except Exception as e:
+        logger.warning(f"All-Star break lookup failed: {e}")
+        return None
+    if not rows:
+        return None
+    a, b = _date_text(rows[0].get("last_before")), _date_text(rows[0].get("first_after"))
+    return (a, b) if a and b else None
+
+
+def resolve_all_star_break(question: str, runner: Callable[[str], List[dict]] = None) -> str:
+    """'as of the 2026 All-Star break' -> 'through July 12, 2026' (the last game day before it), so the
+    as-of-date rules and cubes can answer. Comparisons before/after are a SQL rule of their own."""
+    m = re.search(r"\b(as of|at|by|before|through|thru|entering|going into|heading into) the "
+                  r"(?:((?:19|20)\d{2}) )?all[- ]star break\b", question, re.I)
+    if not m or re.search(r"\bafter\b", question, re.I):
+        return question
+    year = m.group(2) or (R_YEAR.search(question).group(0) if R_YEAR.search(question) else None)
+    if not year:
+        return question
+    brk = all_star_break(int(year), runner)
+    if not brk:
+        return question
+    d = datetime.strptime(brk[0], "%Y-%m-%d")
+    words = f"through {d.strftime('%B')} {d.day}, {d.year}"
+    out = question[:m.start()] + words + question[m.end():]
+    return out if R_YEAR.search(out) else out + f" ({year})"
+
+
+class _AsbSplitRule:
+    def search(self, question: str):
+        return bool(R_ASB.search(question) and re.search(r"\bafter\b", question, re.I)
+                    and re.search(r"\bbefore\b|\bfirst half\b|\bthan\b", question, re.I)
+                    and (teams_in(question) or re.search(r"\bteams?\b", question, re.I))
+                    and re.search(r"\bruns?\b|\bwins?\b|\brecord\b", question, re.I)) or None
+
+
+def sql_rule_asb_split(question: str) -> Tuple[str, List[dict], List[str]]:
+    year = R_YEAR.search(question)
+    y = year.group(0) if year else "(SELECT MAX(season) FROM silver.dim_games)"
+    warns = [] if year else ["No season named: the latest season in the data was used."]
+    wins = bool(re.search(r"\bwins?\b|\brecord\b|\bwon\b", question, re.I)) and not re.search(r"\bruns\b", question, re.I)
+    stat = "CAST(s.is_win AS int)" if wins else "s.team_score"
+    label = "wins" if wins else "runs"
+    where = [f"s.season = {y}", _regular_or_post(question)]
+    team = _team_in(question, "s.team_name")
+    if team:
+        where.append(team)
+    having = ""
+    if re.search(r"\bmore\b.*\bafter\b.*\bthan before\b|\bafter\b.*\bmore\b", question, re.I):
+        having = f"HAVING SUM(CASE WHEN s.game_date >= b.first_after THEN {stat} ELSE 0 END) > " \
+                 f"SUM(CASE WHEN s.game_date < b.first_after THEN {stat} ELSE 0 END)"
+    elif re.search(r"\bfewer\b|\bless\b", question, re.I):
+        having = f"HAVING SUM(CASE WHEN s.game_date >= b.first_after THEN {stat} ELSE 0 END) < " \
+                 f"SUM(CASE WHEN s.game_date < b.first_after THEN {stat} ELSE 0 END)"
+    sql = f"""WITH {_asb_cte(y)}
+SELECT s.team_name,
+       SUM(CASE WHEN s.game_date < b.first_after THEN {stat} ELSE 0 END) AS {label}_before,
+       SUM(CASE WHEN s.game_date >= b.first_after THEN {stat} ELSE 0 END) AS {label}_after,
+       SUM(CASE WHEN s.game_date < b.first_after THEN 1 ELSE 0 END) AS games_before,
+       SUM(CASE WHEN s.game_date >= b.first_after THEN 1 ELSE 0 END) AS games_after,
+       MAX(b.last_before) AS last_game_before_break
+FROM silver.dim_team_standings AS s
+CROSS JOIN brk AS b
+WHERE {(chr(10) + '  AND ').join(where)}
+GROUP BY s.team_name
+{having}
+ORDER BY SUM(CASE WHEN s.game_date >= b.first_after THEN {stat} ELSE 0 END)
+       - SUM(CASE WHEN s.game_date < b.first_after THEN {stat} ELSE 0 END) DESC"""
+    warns.append("The break is the longest gap between regular-season game days in July. Teams play fewer games "
+                 "after it, so compare per game as well as the totals.")
+    return sql, _cols(("team_name", "Team", "dimension"), (f"{label}_before", f"{label} before", "measure"),
+                      (f"{label}_after", f"{label} after", "measure"), ("games_before", "G before", "measure"),
+                      ("games_after", "G after", "measure"),
+                      ("last_game_before_break", "Last game before break", "dimension")), warns
+
+
+# --- PED suspensions -------------------------------------------------------------
+R_PED = re.compile(r"\bsuspen(ded|sion|sions)\b", re.IGNORECASE)
+
+
+class _PedRule:
+    def search(self, question: str):
+        return bool(R_PED.search(question) and re.search(r"\bpeds?\b|performance[- ]enhancing|\bdrug|\bsteroid",
+                                                         question, re.I)) or None
+
+
+def sql_rule_ped_suspensions(question: str) -> Tuple[str, List[dict], List[str]]:
+    years = sorted({m.group(0) for m in R_YEAR.finditer(question)})
+    where = ["x.description LIKE N'%suspend%'",
+             "(x.description LIKE N'%performance-enhancing%' OR x.description LIKE N'%performance enhancing%' "
+             "OR x.description LIKE N'%Drug Prevention%' OR x.description LIKE N'%PED%' "
+             "OR x.description LIKE N'%steroid%')"]
+    warns = []
+    if years:
+        where.append(f"YEAR(TRY_CAST(LEFT(x.date, 10) AS date)) IN ({', '.join(years)})")
+    else:
+        warns.append("No year named: every year in the transactions data is included.")
+    team = _team_in(question, "x.to_team_name")
+    if team:
+        where.append("(" + team + " OR " + team.replace("x.to_team_name", "x.from_team_name") + ")")
+    sql = f"""SELECT DISTINCT LEFT(x.date, 10) AS transaction_date, x.player_name,
+       COALESCE(x.to_team_name, x.from_team_name) AS team, x.description
+FROM dw.player_transactions AS x
+WHERE {(chr(10) + '  AND ').join(where)}
+ORDER BY transaction_date"""
+    warns.append("Found by the wording of the transaction descriptions (suspended + performance-enhancing / "
+                 "Drug Prevention program).")
+    return sql, _cols(("transaction_date", "Date", "dimension"), ("player_name", "Player", "dimension"),
+                      ("team", "Team", "dimension"), ("description", "Description", "dimension")), warns
+
+
+# --- complete games ------------------------------------------------------------------
+R_COMPLETE_GAME = re.compile(r"\bcomplete[- ]games?\b", re.IGNORECASE)
+
+
+def sql_rule_complete_games(question: str) -> Tuple[str, List[dict], List[str]]:
+    yr, warns = _season_where(question, "s.season", "SELECT MAX(season) FROM silver.dim_player_stats")
+    where = [yr, _regular_or_post(question), "s.pitching_outs_recorded > 0"]
+    team = _team_in(question, "t.team_name")
+    if team:
+        where.append(team)
+    person = _person_like(question, "s.player_name")
+    outer = f"WHERE {person.replace('s.player_name', 'p.player_name')}" if person else ""
+    sql = f"""WITH p AS (   -- every pitcher who recorded an out, per game and team
+    SELECT s.game_pk, s.team_id, s.player_id, MAX(s.player_name) AS player_name, MAX(s.game_date) AS game_date,
+           SUM(s.pitching_outs_recorded) AS outs
+    FROM silver.dim_player_stats AS s
+    JOIN silver.dim_teams AS t ON t.team_id = s.team_id AND t.season = s.season
+    WHERE {(chr(10) + '      AND ').join(where)}
+    GROUP BY s.game_pk, s.team_id, s.player_id
+),
+solo AS (SELECT game_pk, team_id FROM p GROUP BY game_pk, team_id HAVING COUNT(*) = 1)
+SELECT {_top(question)}p.player_name, COUNT(*) AS complete_games, MIN(p.game_date) AS first_cg, MAX(p.game_date) AS last_cg
+FROM p JOIN solo ON solo.game_pk = p.game_pk AND solo.team_id = p.team_id
+{outer}
+GROUP BY p.player_id, p.player_name
+ORDER BY complete_games DESC, p.player_name"""
+    warns.append("Complete game = the only pitcher for his team in that game (a reliever who recorded no out "
+                 "would not show).")
+    return sql, _cols(("player_name", "Pitcher", "dimension"), ("complete_games", "CG", "measure"),
+                      ("first_cg", "First", "dimension"), ("last_cg", "Last", "dimension")), warns
+
+
+# --- team results under a game condition ----------------------------------------------
+R_SCORING_N = re.compile(r"\bwhen (?:they )?scor(?:e|ed|ing) (\d+) or more runs\b|\bscoring (\d+)\+ runs\b|"
+                         r"\bwhen (?:they )?scor(?:e|ed|ing) (?:at least )?(\d+) runs\b", re.IGNORECASE)
+R_DESPITE_N = re.compile(r"\b(?:win|won|wins)\b.*\bdespite scoring (\d+) or fewer runs\b|"
+                         r"\bwon\b.*\bscoring (?:only |just )?(\d+) or fewer runs\b", re.IGNORECASE)
+R_SHUT_OUT = re.compile(r"\b(?:was|were|been|get|got|getting) shut ?out\b|\bshut ?out the (fewest|most) times\b",
+                        re.IGNORECASE)
+R_VS_RECORD = re.compile(r"\bagainst teams (?:with|that (?:had|finished)) (?:a )?(losing|winning|above|below|over|under)"
+                         r"(?: \.?500)?(?: records?)?\b", re.IGNORECASE)
+R_ONE_RUN_ROAD = re.compile(r"\b(?:by (?:exactly )?one run|one-run (?:games?|loss(?:es)?|wins?))\b.*\b(on the road|away|at home)\b|"
+                            r"\b(on the road|away|at home)\b.*\b(?:by (?:exactly )?one run|one-run)\b", re.IGNORECASE)
+
+
+class _TeamConditionRule:
+    def search(self, question: str):
+        return bool(R_SCORING_N.search(question) or R_DESPITE_N.search(question) or R_SHUT_OUT.search(question)
+                    or R_VS_RECORD.search(question) or R_ONE_RUN_ROAD.search(question)) or None
+
+
+def sql_rule_team_condition(question: str) -> Tuple[str, List[dict], List[str]]:
+    yr, warns = _season_where(question, "s.season", "SELECT MAX(season) FROM silver.dim_team_standings")
+    base = [yr, _regular_or_post(question)]
+    team = _team_in(question, "s.team_name")
+    if team:
+        base.append(team)
+    wl = """SUM(CAST(s.is_win AS int)) AS wins, SUM(CAST(s.is_loss AS int)) AS losses,
+       CAST(ROUND(1.0 * SUM(CAST(s.is_win AS int)) / NULLIF(SUM(CAST(s.is_win AS int)) + SUM(CAST(s.is_loss AS int)), 0), 3)
+            AS decimal(5, 3)) AS win_pct"""
+    wl_cols = [("team_name", "Team", "dimension"), ("wins", "W", "measure"), ("losses", "L", "measure"),
+               ("win_pct", "Win %", "measure")]
+    m = R_DESPITE_N.search(question)
+    if m:
+        n = int(next(g for g in m.groups() if g))
+        where = base + [f"s.team_score <= {n}", "CAST(s.is_win AS int) = 1"]
+        sql = f"""SELECT s.game_date, s.team_name, s.opponent_team_name, s.team_score, s.opponent_score,
+       CASE WHEN CAST(s.is_home AS int) = 1 THEN N'home' ELSE N'away' END AS home_away
+FROM silver.dim_team_standings AS s
+WHERE {(chr(10) + '  AND ').join(where)}
+ORDER BY s.game_date"""
+        return sql, _cols(("game_date", "Date", "dimension"), ("team_name", "Team", "dimension"),
+                          ("opponent_team_name", "Opponent", "dimension"), ("team_score", "Runs", "measure"),
+                          ("opponent_score", "Opp. runs", "measure"), ("home_away", "Home/away", "dimension")), warns
+    m = R_SCORING_N.search(question)
+    if m:
+        n = int(next(g for g in m.groups() if g))
+        where = base + [f"s.team_score >= {n}"]
+        sql = f"""SELECT s.team_name, {wl}, COUNT(*) AS games
+FROM silver.dim_team_standings AS s
+WHERE {(chr(10) + '  AND ').join(where)}
+GROUP BY s.team_name
+ORDER BY win_pct DESC"""
+        warns.append(f"Games in which the team scored {n} or more runs.")
+        return sql, _cols(*wl_cols, ("games", "Games", "measure")), warns
+    m = R_SHUT_OUT.search(question)
+    if m:
+        order = "ASC" if re.search(r"\bfewest\b|\bleast\b", question, re.I) else "DESC"
+        top = _top(question)
+        sql = f"""SELECT {top}s.team_name, SUM(CASE WHEN s.team_score = 0 THEN 1 ELSE 0 END) AS times_shut_out, COUNT(*) AS games
+FROM silver.dim_team_standings AS s
+WHERE {(chr(10) + '  AND ').join(base)}
+GROUP BY s.team_name
+ORDER BY times_shut_out {order}, s.team_name"""
+        warns.append("Shut out = the team scored 0 runs (not shutouts its pitchers threw).")
+        return sql, _cols(("team_name", "Team", "dimension"), ("times_shut_out", "Times shut out", "measure"),
+                          ("games", "Games", "measure")), warns
+    m = R_VS_RECORD.search(question)
+    if m:
+        kind = m.group(1).lower()
+        cond = "> 0.5" if kind in ("winning", "above", "over") else "< 0.5"
+        sql = f"""WITH opp AS (   -- each team's final regular-season record
+    SELECT team_name, season,
+           1.0 * SUM(CAST(is_win AS int)) / NULLIF(SUM(CAST(is_win AS int)) + SUM(CAST(is_loss AS int)), 0) AS pct
+    FROM silver.dim_team_standings
+    WHERE game_type_desc = N'Regular Season'
+    GROUP BY team_name, season
+)
+SELECT s.team_name, {wl}, COUNT(*) AS games
+FROM silver.dim_team_standings AS s
+JOIN opp ON opp.team_name = s.opponent_team_name AND opp.season = s.season
+WHERE {(chr(10) + '  AND ').join(base)}
+  AND opp.pct {cond}
+GROUP BY s.team_name
+ORDER BY win_pct DESC"""
+        warns.append(f"Opponents with a {'winning' if cond == '> 0.5' else 'losing'} final record that season "
+                     f"(exactly .500 excluded).")
+        return sql, _cols(*wl_cols, ("games", "Games", "measure")), warns
+    m = R_ONE_RUN_ROAD.search(question)
+    side = "0" if re.search(r"\b(on the road|away)\b", question, re.I) else "1"
+    result = "is_loss" if re.search(r"\blos(e|t|s|ing)\b", question, re.I) else \
+        "is_win" if re.search(r"\bw(on|in|ins)\b", question, re.I) else None
+    where = base + [f"CAST(s.is_home AS int) = {side}", "CAST(s.is_one_run_game AS int) = 1"]
+    sql = f"""SELECT s.team_name, {wl}, COUNT(*) AS one_run_games
+FROM silver.dim_team_standings AS s
+WHERE {(chr(10) + '  AND ').join(where)}
+GROUP BY s.team_name
+ORDER BY {result.replace('is_', '') + 'es' if result == 'is_loss' else 'wins'} DESC""" if result else ""
+    if not sql:
+        sql = f"""SELECT s.team_name, {wl}, COUNT(*) AS one_run_games
+FROM silver.dim_team_standings AS s
+WHERE {(chr(10) + '  AND ').join(where)}
+GROUP BY s.team_name
+ORDER BY one_run_games DESC"""
+    return sql, _cols(*wl_cols, ("one_run_games", "One-run games", "measure")), warns
+
+
+# --- Cactus / Grapefruit League ----------------------------------------------------
+CACTUS_PARKS = ["Camelback", "Salt River", "Sloan", "American Family Fields", "Hohokam", "Peoria", "Scottsdale",
+                "Surprise", "Goodyear", "Tempe Diablo"]
+R_SPRING_LEAGUE = re.compile(r"\b(cactus|grapefruit) league\b", re.IGNORECASE)
+
+
+def sql_rule_spring_league(question: str) -> Tuple[str, List[dict], List[str]]:
+    want = R_SPRING_LEAGUE.search(question).group(1).title()
+    year = R_YEAR.search(question)
+    y = year.group(0) if year else "(SELECT MAX(season) FROM silver.dim_games WHERE game_type = 'S')"
+    cactus = " OR ".join(f"v.venue_name LIKE {_sq('%' + p + '%')}" for p in CACTUS_PARKS)
+    sql = f"""WITH v AS (   -- each club's most-used spring training home park
+    SELECT g.home_team_name AS team_name, g.venue_name, COUNT(*) AS games,
+           ROW_NUMBER() OVER (PARTITION BY g.home_team_name ORDER BY COUNT(*) DESC) AS rn
+    FROM silver.dim_games AS g
+    WHERE g.game_type = 'S' AND g.season = {y} AND g.home_score IS NOT NULL
+    GROUP BY g.home_team_name, g.venue_name
+)
+SELECT v.team_name, v.venue_name AS spring_home_park,
+       CASE WHEN {cactus} THEN N'Cactus League' ELSE N'Grapefruit League' END AS spring_league
+FROM v
+JOIN (SELECT DISTINCT team_name FROM silver.dim_teams WHERE level = N'MLB' AND season = {y}) AS m
+  ON m.team_name = v.team_name
+WHERE v.rn = 1 AND (CASE WHEN {cactus} THEN N'Cactus' ELSE N'Grapefruit' END) = N'{want}'
+ORDER BY v.team_name"""
+    return sql, _cols(("team_name", "Team", "dimension"), ("spring_home_park", "Spring home park", "dimension"),
+                      ("spring_league", "League", "dimension")), \
+        ["League from the club's spring training home park (Arizona parks = Cactus League)."] + \
+        ([] if year else ["No season named: the latest spring training in the data was used."])
+
+
 SQL_RULES = [
     ("games_at_park", _ParkGamesRule(), sql_rule_games_at_park, "games at a park (dim_venue, dim_games.venue_id)"),
+    ("ped_suspensions", _PedRule(), sql_rule_ped_suspensions, "PED suspensions (player_transactions descriptions)"),
+    ("ws_winner", _WsWinnerRule(), sql_rule_ws_winner, "World Series winner (gold_game_summary game_type W)"),
+    ("team_challenges", _TeamChallengeRule(), sql_rule_team_challenges, "replay challenges by team (dim_challenges)"),
+    ("temperature", R_TEMPERATURE, sql_rule_temperature, "game-time temperature (weather_temp is text)"),
+    ("no_hitters", R_NO_HITTER, sql_rule_no_hitters, "no-hitters (a team with 0 hits in a final game)"),
+    ("asb_split", _AsbSplitRule(), sql_rule_asb_split, "before vs after the All-Star break"),
+    ("hit_streak", R_HIT_STREAK, sql_rule_hit_streak, "hitting streaks (dim_player_stats)"),
+    ("team_streak", _TeamStreakRule(), sql_rule_team_streak, "team winning/losing streaks (dim_team_standings)"),
+    ("complete_games", R_COMPLETE_GAME, sql_rule_complete_games, "complete games (only pitcher in the game)"),
+    ("team_condition", _TeamConditionRule(), sql_rule_team_condition, "team results under a game condition"),
+    ("day_of_week", _WeekdayRule(), sql_rule_day_of_week, "day of the week (DATENAME on game_date)"),
+    ("spring_league", R_SPRING_LEAGUE, sql_rule_spring_league, "Cactus/Grapefruit League (spring home park)"),
     ("long_at_bats", R_LONG_AB, sql_rule_long_at_bats, "long at-bats (fact_at_bats.is_long_ab)"),
     ("affiliates", R_AFFILIATES, sql_rule_affiliates, "minor league affiliates (dim_teams.parent_org_name)"),
     ("hall_of_fame", R_HOF, sql_rule_hall_of_fame, "Hall of Fame inductions (dim_award_recipient)"),
@@ -2963,16 +3791,30 @@ def _v_expand(sql: str, slots: Dict[str, str]) -> str:
     return re.sub(r"\{([YDMN]\d)\}", lambda m: slots[m.group(1)], sql)
 
 
+# verified_queries_new.json: entries written after the Dec 17 stress run. Loaded after the main
+# file, so an entry there never replaces one that was already checked.
+VERIFIED_EXTRA_FILES = [p for p in os.environ.get(
+    "VERIFIED_EXTRA_FILES", os.path.join(os.path.dirname(os.path.abspath(__file__)), "verified_queries_new.json")
+).split(";") if p.strip()]
+
+
 class VerifiedLibrary:
-    def __init__(self, path: str = VERIFIED_FILE):
+    def __init__(self, path: str = VERIFIED_FILE, extra: Optional[List[str]] = None):
         self.entries: Dict[str, List[dict]] = {}
         self.error = ""
-        try:
-            for e in json.loads(Path(path).read_text(encoding="utf-8")):
-                self.entries.setdefault(e["form"], []).append(e)
-        except (OSError, ValueError, KeyError) as ex:
-            self.error = f"{path}: {ex}"
-            logger.error(f"verified queries not loaded: {self.error}")
+        for i, p in enumerate([path] + list(VERIFIED_EXTRA_FILES if extra is None else extra)):
+            try:
+                for e in json.loads(Path(p).read_text(encoding="utf-8")):
+                    if e.get("disabled"):
+                        continue
+                    self.entries.setdefault(e["form"], []).append(e)
+            except FileNotFoundError:
+                if i == 0:
+                    self.error = f"{p}: not found"
+                    logger.error(f"verified queries not loaded: {self.error}")
+            except (OSError, ValueError, KeyError) as ex:
+                self.error = (self.error + " | " if self.error else "") + f"{p}: {ex}"
+                logger.error(f"verified queries not loaded: {p}: {ex}")
 
     def __len__(self) -> int:
         return sum(len(v) for v in self.entries.values())
@@ -3797,8 +4639,35 @@ def apply_post(ctx: Context, rows: List[dict], columns: List[dict]) -> Tuple[Lis
             warns.append("count is games played in doubleheaders; doubleheaders = games / 2")
         elif kind == "distinct_count":
             n = len({r.get(spec["key"]) for r in rows if r.get(spec["key"])})
-            rows = [{spec["label"]: n}]
-            columns = [{"key": spec["label"], "title": spec["label"], "kind": "measure", "format": ""}]
+            if spec.get("keep_list"):
+                # the count first, then the rows it counts
+                warns.insert(0, f"{n} {spec['label']} (listed below)")
+            else:
+                rows = [{spec["label"]: n}]
+                columns = [{"key": spec["label"], "title": spec["label"], "kind": "measure", "format": ""}]
+        elif kind == "value_filter":
+            def ok(r):
+                for c in spec["conds"]:
+                    v = _num(r.get(c["member"]))
+                    if v is None or not any({"gt": v > x, "gte": v >= x, "lt": v < x, "lte": v <= x,
+                                             "equals": abs(v - x) < 1e-9, "notEquals": abs(v - x) >= 1e-9}[o]
+                                            for o, x in c["any"] if x is not None):
+                        return False
+                return True
+            rows = [r for r in rows if ok(r)]
+            if spec.get("limit") and spec["limit"] < MAX_ROW_LIMIT:
+                rows = rows[:spec["limit"]]
+        elif kind == "share":
+            total = sum(_num(r.get(spec["measure"])) or 0 for r in rows)
+            label = spec["measure"].split(".")[-1] + "_share"
+            for r in rows:
+                v = _num(r.get(spec["measure"])) or 0
+                r[label] = round(v / total, 4) if total else None
+            wanted = {str(v).lower() for v in spec.get("values", [])}
+            rows = sorted(rows, key=lambda r: (str(r.get(spec["group"], "")).lower() not in wanted, -(r.get(label) or 0)))
+            columns = columns + [{"key": label, "title": "share of total", "kind": "measure", "format": "percent"}]
+            warns.append(f"share of all {spec['measure'].split('.')[-1]} ({int(total):,} in total); the group asked "
+                         f"for is listed first")
         elif kind == "combined":
             for r in rows:
                 r[spec["label"]] = (_num(r.get(spec["a"])) or 0) + (_num(r.get(spec["b"])) or 0)
@@ -3814,6 +4683,11 @@ def apply_post(ctx: Context, rows: List[dict], columns: List[dict]) -> Tuple[Lis
             rows = [r for r in rows if r.get(spec["key"]) in keep]
             if spec.get("limit"):
                 rows = rows[:spec["limit"]]
+        elif kind == "compare" and spec.get("all_per_key"):
+            # "scored more than they allowed in EVERY month": keep a team only if all its rows pass
+            passed = {id(r) for r in _compare_rows(rows, spec)}
+            bad = {r.get(spec["all_per_key"]) for r in rows if id(r) not in passed}
+            rows = [r for r in rows if r.get(spec["all_per_key"]) not in bad]
         elif kind == "compare":
             before = len(rows)
             rows = _compare_rows(rows, spec)
@@ -3852,6 +4726,472 @@ def resolve_opening_day(question: str, executor: Callable[[dict], dict]) -> Opti
     days = [(r.get("gold_game_summary.game_day"), _num(r.get("gold_game_summary.count")) or 0) for r in data]
     full = [d for d, n in days if d and n >= 5]
     return (full or [d for d, _ in days if d] or [None])[0]
+
+
+# ----------------------------------------------------------------------------
+# Third pass of repairs (Dec 17 stress run, 195 questions). Each block names the
+# wrong answer it fixes.
+# ----------------------------------------------------------------------------
+
+_WORD_NUMBERS = {"zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8,
+                 "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "fifteen": 15, "twenty": 20, "once": 1,
+                 "twice": 2, "single": 1, "double": 2, "triple": 3}
+R_Q_NUMBER = re.compile(r"(?<![\w])(\d[\d,]*(?:\.\d+)?|\.\d+)(?![\w])")
+FLAG_SHORT_PREFIXES = ("is_", "has_")
+NO_COPY_CHECK = {"qualified_players", "start_hour", "game_type", "division_rank", "round_pick_number", "pick_round"}
+
+
+def question_numbers(question: str) -> set:
+    """Numbers a filter value may legitimately come from: the question's numbers and the
+    conversions the repairs make (percent -> fraction, innings -> outs, hours -> minutes)."""
+    nums = set()
+    for m in R_Q_NUMBER.finditer(question):
+        try:
+            nums.add(float(m.group(1).replace(",", "")))
+        except ValueError:
+            pass
+    for w, n in _WORD_NUMBERS.items():
+        if re.search(rf"\b{w}\b", question, re.I):
+            nums.add(float(n))
+    out = set(nums) | {0.0, 1.0}
+    for n in nums:
+        out |= {n / 100, n * 3, n / 1000, n * 60, round(n * 3 + 1), n - 1, n + 1}
+    hm = re.search(r"\b(\d+) hours? (?:and )?(\d+) minutes?\b", question, re.I)
+    if hm:
+        out.add(float(int(hm.group(1)) * 60 + int(hm.group(2))))
+    if re.search(r"\.500\b|\bwinning\b|\blosing\b|\brecord\b|\bover \.?500\b|\bw(in|on) more\b|\bmore games than\b",
+                 question, re.I):
+        out.add(0.5)
+    return out
+
+
+def drop_copied_values(q: dict, ctx: Context, notes: List[str]) -> None:
+    """Filter values that appear nowhere in the question were copied from the prompt's worked
+    examples: "most hits in one game" got total_batting_hits gt 5, "players with more than one jersey
+    number" got Corey Seager + home runs gt 5, "road OPS vs home OPS" got Seager and Betts."""
+    question = ctx.question
+    allowed = question_numbers(question)
+    persons = [strip_accents(p).lower() for p in ctx.route.persons]
+    qtext = strip_accents(question).lower()
+
+    def keep(f) -> bool:
+        if not isinstance(f, dict) or "member" not in f:
+            return True
+        member = str(f.get("member", ""))
+        short = member.split(".")[-1]
+        vals = [str(v) for v in f.get("values", []) or []]
+        mem = ctx.catalog.member(member)
+        if short.endswith(("player_name", "batter_name", "pitcher_name", "person_full_name")) and vals:
+            def named(v):
+                parts = strip_accents(v).lower().replace(".", "").split()
+                return any(p in qtext for p in parts if len(p) > 2) or any(strip_accents(v).lower() in p for p in persons)
+            if not any(named(v) for v in vals):
+                notes.append(f"dropped {member} {vals} (that name is not in the question: copied from an example)")
+                return False
+            return True
+        if not mem or short in YEAR_MEMBERS or short in NO_COPY_CHECK or short.startswith(FLAG_SHORT_PREFIXES):
+            return True
+        if f.get("operator") not in ("gt", "gte", "lt", "lte", "equals", "notEquals") or not _is_numeric_member(mem):
+            return True
+        nums = [_num(v) for v in vals]
+        if any(n is None for n in nums):
+            return True
+        if all(any(abs(n - a) < 1e-9 for a in allowed) for n in nums):
+            return True
+        notes.append(f"dropped {member} {f['operator']} {vals} (that number is not in the question: copied from "
+                     f"an example)")
+        return False
+
+    def walk(fs):
+        out = []
+        for f in fs:
+            if isinstance(f, dict) and ("or" in f or "and" in f):
+                key = "or" if "or" in f else "and"
+                inner = walk(f[key])
+                if inner:
+                    out.append({key: inner})
+            elif keep(f):
+                out.append(f)
+        return out
+    q["filters"] = walk(q.get("filters", []))
+
+
+R_MORE_THAN = re.compile(r"\b(?:more|higher|greater|lower|fewer|less)\s+([a-z'\- ]{2,60}?)\s+than\s+"
+                         r"(?:(?:they|he|it|the team)\s+)?([a-z'\- ]{2,60}?)(?=\s+(?:in|against|with|during|for|but|and|while|"
+                         r"on|at|from|since|over)\b|[?,.]|$)", re.IGNORECASE)
+_SYNONYMS = {"helped": "favor", "favored": "favor", "batters": "batter", "hitters": "batter", "pitchers": "pitcher",
+             "won": "wins", "win": "wins", "lost": "losses", "loss": "losses", "allowed": "allowed",
+             "scored": "scored", "runs": "runs", "walks": "walks", "strikeouts": "strikeouts", "ks": "strikeouts",
+             "homers": "home", "hits": "hits", "errors": "errors"}
+
+
+def _phrase_tokens(phrase: str) -> set:
+    out = set()
+    for w in re.findall(r"[a-z]+", phrase.lower()):
+        w = _SYNONYMS.get(w, w)
+        out.add(w)
+        if w.endswith("s") and len(w) > 3:
+            out.add(w[:-1])
+    return out - {"the", "a", "an", "they", "he", "that", "games", "game", "times", "their", "them", "by"}
+
+
+def _best_member(tokens: set, candidates: List[str], exclude: str = "") -> Optional[str]:
+    scored = []
+    for m in candidates:
+        if m == exclude:
+            continue
+        parts = set(m.split(".")[-1].split("_")) - {"total", "gold", "dim"}
+        parts |= {p[:-1] for p in parts if p.endswith("s")}
+        hit = len(tokens & parts)
+        if hit:
+            scored.append((hit, -len(parts), m))
+    scored.sort(reverse=True)
+    return scored[0][2] if scored else None
+
+
+def more_than_compare(q: dict, ctx: Context, notes: List[str]) -> None:
+    """"Which umpires had more missed calls that helped batters than helped pitchers" listed all 91
+    umpires; "more wins than losses but an ERA above 4.50" filtered wins gt 0 and losses lt 0;
+    "more walks than strikeouts against lefties" listed everyone. Cube can't compare two members, so
+    both go in the query and the rows are compared in Python. "Outscored by their opponents" =
+    runs allowed > runs scored."""
+    question, cat = ctx.question, ctx.catalog
+    primary = ctx.topic.primary
+    info = cat.cubes.get(primary)
+    if not info:
+        return
+    cands = [f"{primary}.{s}" for s in list(info.measures) + list(info.dimensions)
+             if (info.measures.get(s) or info.dimensions.get(s)).type not in ("string", "time", "boolean")]
+    specs = []
+    for m in R_MORE_THAN.finditer(question):
+        a_t, b_t = _phrase_tokens(m.group(1)), _phrase_tokens(m.group(2))
+        if not a_t or not b_t:
+            continue
+        shared = a_t & b_t   # "missed calls that helped batters than helped pitchers": add the stem to both
+        word = m.group(0).split()[0].lower()
+        a = _best_member(a_t | shared, cands)
+        b = _best_member(b_t | (a_t - b_t if len(b_t) == 1 else set()), cands, exclude=a or "")
+        if a and b and a != b:
+            op = "gt" if word in ("more", "higher", "greater") else "lt"
+            specs.append((a, op, b))
+    if re.search(r"\bw(?:in|on|ins) more (?:games )?than (?:they |he |it )?(?:lost|lose)\b", question, re.I):
+        a = _best_member({"wins", "win"}, cands)
+        b = _best_member({"losses", "loss"}, cands, exclude=a or "")
+        if a and b:
+            specs.append((a, "gt", b))
+    if re.search(r"\boutscored\b", question, re.I):
+        a = _best_member({"runs", "allowed"}, cands)
+        b = _best_member({"runs", "scored"}, cands, exclude=a or "")
+        if a and b:
+            specs.append((a, "gt", b))
+    if not specs:
+        return
+    every = bool(re.search(r"\b(every|each) (month|season|year)\b", question, re.I))
+    key = next((d for d in q["dimensions"] if d.endswith(("player_name", "team_name", "umpire_name", "batter_name",
+                                                         "pitcher_name"))), None)
+    for a, op, b in specs:
+        for mm in (a, b):
+            key_ = "measures" if cat.member(mm).kind == "measure" else "dimensions"
+            if mm not in q[key_]:
+                q[key_].append(mm)
+        # thresholds the model invented on the two members (wins gt 0, losses lt 0) go
+        q["filters"] = [f for f in q["filters"] if not (isinstance(f, dict) and f.get("member") in (a, b)
+                                                         and f.get("operator") in COMPARE_OPS and
+                                                         f.get("values") in (["0"], ["1"]))]
+        spec = {"a": a, "op": op, "b": b, "arith": None, "k": 0.0, "limit": q.get("limit"),
+                "all_per_key": key if every and key else None}
+        ctx.post.append(("compare", spec))
+        notes.append(f"{a} {COMPARE_OPS[op]} {b}: compared row by row" + (f" (every row per {key})" if every and key else ""))
+    q["limit"] = MAX_ROW_LIMIT
+
+
+R_EVERY_SEASON = re.compile(r"\b(?:every|each) (?:season|year) (?:from|between) ((?:19|20)\d{2}) (?:to|through|and|-) "
+                            r"((?:19|20)\d{2})\b|\bin both ((?:19|20)\d{2}) and ((?:19|20)\d{2})\b|"
+                            r"\bin ((?:19|20)\d{2}) and again in ((?:19|20)\d{2})\b|"
+                            r"\b((?:19|20)\d{2}) and ((?:19|20)\d{2}) both\b", re.IGNORECASE)
+SEASON_GRAIN_CUBES = {"gold_player_season_batting", "gold_player_season_pitching", "gold_team_season",
+                      "mart_pitcher_arsenal", "gold_umpire_season", "gold_batter_pitcher_season"}
+
+
+def every_season_intersect(q: dict, ctx: Context, notes: List[str]) -> None:
+    """"Sub-3.50 ERA in every season from 2022 to 2026" listed anyone with one such season;
+    "30 starts in both 2025 and 2026" listed each season separately. One row per player and season,
+    then keep the players that have a row for every season asked."""
+    m = R_EVERY_SEASON.search(ctx.question)
+    primary = ctx.topic.primary
+    if not m or primary not in SEASON_GRAIN_CUBES:
+        return
+    ys = [int(y) for y in m.groups() if y]
+    lo, hi = min(ys), max(ys)
+    seasons = list(range(lo, hi + 1)) if (m.group(1) or "") else sorted(set(ys))
+    season_m = _member_of(ctx, "season")
+    key = next((d for d in q["dimensions"] if d.endswith(("_id",)) and not d.endswith("team_id")), None) or \
+        next((d for d in q["dimensions"] if d.endswith(("player_name", "team_name", "batter_name", "pitcher_name"))), None)
+    if not season_m or not key:
+        return
+    q["filters"] = [f for f in q["filters"] if not (isinstance(f, dict) and f.get("member") == season_m)]
+    if seasons == list(range(lo, hi + 1)) and len(seasons) > 2:
+        q["filters"] += [{"member": season_m, "operator": "gte", "values": [str(lo)]},
+                         {"member": season_m, "operator": "lte", "values": [str(hi)]}]
+    else:
+        q["filters"].append({"member": season_m, "operator": "equals", "values": [str(y) for y in seasons]})
+    _add_dimension(q, season_m, notes, "one row per season")
+    ctx.post.append(("intersect", {"key": key, "group": season_m, "need": len(seasons), "limit": None}))
+    q["limit"] = MAX_ROW_LIMIT
+    notes.append(f"kept rows only for {key.split('.')[-1]} with a qualifying row in all {len(seasons)} seasons")
+
+
+R_HOW_MANY_ENTITIES = re.compile(r"\bhow many (?:different |distinct )?(players|hitters|batters|pitchers|teams|umpires)\b",
+                                 re.IGNORECASE)
+
+
+def how_many_entities(q: dict, ctx: Context, notes: List[str]) -> None:
+    """"How many players had 20 HR and 20 SB in 2025" summed everyone's HR and SB (5,556 / 3,315):
+    a count of players over thresholds needs one row per player, then a count."""
+    m = R_HOW_MANY_ENTITIES.search(ctx.question)
+    primary = ctx.topic.primary
+    if not m or primary not in SEASON_GRAIN_CUBES:
+        return
+    measure_filters = [f for f in _leaf_filters(q) if ctx.catalog.member(f.get("member", "")) and
+                       ctx.catalog.member(f["member"]).kind == "measure" and f.get("operator") in COMPARE_OPS]
+    if not measure_filters:
+        return
+    name_short = "team_name" if m.group(1).lower() == "teams" else "umpire_name" if m.group(1).lower() == "umpires" \
+        else "player_name"
+    name_m = _member_of(ctx, name_short)
+    if not name_m or any(d.endswith(name_short) for d in q["dimensions"]):
+        return
+    q["dimensions"].append(name_m)
+    pid = _member_of(ctx, "player_id")
+    if name_short == "player_name" and pid:
+        q["dimensions"].append(pid)
+    q["limit"] = MAX_ROW_LIMIT
+    ctx.post.append(("distinct_count", {"key": pid if (name_short == "player_name" and pid) else name_m,
+                                        "label": m.group(1).lower(), "keep_list": True}))
+    notes.append(f"counted {m.group(1).lower()} one row each (thresholds apply per {name_short.split('_')[0]})")
+
+
+def season_threshold_grain(q: dict, ctx: Context, notes: List[str]) -> None:
+    """"Teams that won fewer than 60 games between 2015 and 2026" added up all twelve seasons
+    before applying the threshold (0 rows; the 2020 season alone has 30). A per-season threshold
+    over a range of seasons needs the season in the rows."""
+    primary = ctx.topic.primary
+    season_m = _member_of(ctx, "season")
+    if primary not in SEASON_GRAIN_CUBES or not season_m or season_m in q["dimensions"]:
+        return
+    sf = [f for f in _leaf_filters(q) if f.get("member") == season_m]
+    is_range = any(f.get("operator") in ("gt", "gte", "lt", "lte") for f in sf) or \
+        any(len(f.get("values", [])) > 1 for f in sf)
+    has_threshold = any(ctx.catalog.member(f.get("member", "")) and ctx.catalog.member(f["member"]).kind == "measure"
+                        and f.get("operator") in COMPARE_OPS for f in _leaf_filters(q))
+    if is_range and has_threshold and not re.search(r"\b(combined|total|career|altogether|over those)\b",
+                                                    ctx.question, re.I):
+        _add_dimension(q, season_m, notes, "threshold applies to each season")
+
+
+R_N_OR_MORE = re.compile(r"\b(?:(\d+) or more|at least (\d+)|more than (\d+)|(\d+)\+) (?:different )?"
+                         r"(seasons|times|years|awards|titles)\b", re.IGNORECASE)
+
+
+def count_threshold(q: dict, ctx: Context, notes: List[str]) -> None:
+    """"Outfielders who won a Silver Slugger in 3 or more seasons" listed every winner (count 'set')."""
+    m = R_N_OR_MORE.search(ctx.question)
+    cnt = _member_of(ctx, "count")
+    if not m or not cnt:
+        return
+    n = next(g for g in m.groups()[:4] if g)
+    op = "gt" if m.group(3) else "gte"
+    _ensure_measure(q, cnt)
+    q["filters"] = [f for f in q["filters"] if not (isinstance(f, dict) and f.get("member") == cnt)]
+    q["filters"].append({"member": cnt, "operator": op, "values": [n]})
+    q["order"] = {cnt: "desc", **{k: v for k, v in (q.get("order") or {}).items() if k != cnt}}
+    notes.append(f"{cnt} {op} {n} ({m.group(0)})")
+
+
+R_SHARE = re.compile(r"\bwhat (percentage|percent|share|fraction|proportion)\b|\bpercentage of (all|the|total)\b|"
+                     r"\b(share|percent) of all\b", re.IGNORECASE)
+
+
+def share_of_total(q: dict, ctx: Context, notes: List[str]) -> None:
+    """"What percentage of all pitches in 2025 were offspeed" returned the offspeed count: drop the
+    category filter, group by it, and compute each group's share of the total in Python."""
+    if not R_SHARE.search(ctx.question) or not q.get("measures"):
+        return
+    for f in list(q["filters"]):
+        if not isinstance(f, dict) or f.get("operator") != "equals":
+            continue
+        mem = ctx.catalog.member(f.get("member", ""))
+        short = str(f.get("member", "")).split(".")[-1]
+        if not mem or mem.kind != "dimension" or mem.type != "string" or short in YEAR_MEMBERS \
+                or short.endswith(NAME_MEMBER_SUFFIXES + TEAM_MEMBER_SUFFIXES):
+            continue
+        q["filters"].remove(f)
+        _add_dimension(q, f["member"], notes, "share of the total")
+        q["order"], q["limit"] = {}, MAX_ROW_LIMIT
+        ctx.post.append(("share", {"group": f["member"], "measure": q["measures"][0], "values": f.get("values", [])}))
+        notes.append(f"share of {q['measures'][0].split('.')[-1]} computed per {short}")
+        return
+
+
+def win_pct_post_filters(q: dict, ctx: Context, notes: List[str]) -> None:
+    """Measure filters on dim_team_standings.win_pct returned 0 rows in every case of the Dec 17 run
+    ("teams over .500", "months the Giants won more than they lost"). Filter the rows in Python."""
+    targets = {"win_pct", "series_win_pct", "win_pct_season_to_date"}
+    keep, conds = [], []
+    for f in q["filters"]:
+        leaves = list(iter_filters([f]))
+        members = {l.get("member") for l in leaves}
+        if leaves and len(members) == 1 and str(next(iter(members))).split(".")[-1] in targets \
+                and ctx.catalog.member(next(iter(members))) \
+                and ctx.catalog.member(next(iter(members))).kind == "measure" \
+                and all(l.get("operator") in COMPARE_OPS and len(l.get("values", [])) == 1 for l in leaves):
+            m = next(iter(members))
+            conds.append({"member": m, "any": [(l["operator"], _num(l["values"][0])) for l in leaves]})
+            _ensure_measure(q, m)
+        else:
+            keep.append(f)
+    if conds:
+        q["filters"] = keep
+        ctx.post.append(("value_filter", {"conds": conds, "limit": q.get("limit")}))
+        q["limit"] = MAX_ROW_LIMIT
+        notes.append("win percentage filter applied to the rows in Python")
+
+
+def resolve_final_week(question: str, executor: Callable[[dict], dict]) -> Optional[Tuple[str, str]]:
+    """'the final week of the 2026 regular season': the model guessed Oct 24-30 (the season ended
+    Sept 27). Use the last regular-season game date in the data."""
+    if not re.search(r"\b(final|last) (week|seven days|7 days) of the\b.*\bseason\b", question, re.I):
+        return None
+    year = R_YEAR.search(question)
+    if not year:
+        return None
+    query = {"dimensions": ["gold_game_summary.game_day"],
+             "filters": [{"member": "gold_game_summary.season", "operator": "equals", "values": [year.group(0)]},
+                         {"member": "gold_game_summary.game_type", "operator": "equals", "values": ["R"]}],
+             "order": {"gold_game_summary.game_day": "desc"}, "limit": 1}
+    try:
+        data = executor(query).get("data", []) or []
+        last = data[0].get("gold_game_summary.game_day") if data else None
+    except Exception as e:
+        logger.warning(f"final week lookup failed: {e}")
+        return None
+    if not last:
+        return None
+    first = (datetime.strptime(last[:10], "%Y-%m-%d") - timedelta(days=6)).date().isoformat()
+    return first, last[:10]
+
+
+def stress_repairs(q: dict, ctx: Context, notes: List[str]) -> None:
+    cat, question, primary = ctx.catalog, ctx.question, ctx.topic.primary
+    drop_copied_values(q, ctx, notes)
+    win_pct_post_filters(q, ctx, notes)
+    season_threshold_grain(q, ctx, notes)
+    more_than_compare(q, ctx, notes)
+    every_season_intersect(q, ctx, notes)
+    how_many_entities(q, ctx, notes)
+    count_threshold(q, ctx, notes)
+    share_of_total(q, ctx, notes)
+
+    # data quality: "models that failed more than twice" got model_layer = gold
+    if ctx.topic.name == "data_quality" and not re.search(r"\b(gold|silver|bronze|staging|mart|raw|layer)\b",
+                                                          question, re.I):
+        before = len(q["filters"])
+        q["filters"] = [f for f in q["filters"] if not (isinstance(f, dict) and
+                                                         str(f.get("member", "")).endswith(".model_layer"))]
+        if len(q["filters"]) != before:
+            notes.append("dropped the model_layer filter (no layer named)")
+
+    # games: "Yankees road games" matched both sides; "home games" likewise
+    if primary == "gold_game_summary" and ctx.route.teams and len(ctx.route.teams) == 1:
+        side = "away_team_name" if re.search(r"\b(road|away)\b", question, re.I) else \
+            "home_team_name" if re.search(r"\bhome (games?|stand)\b", question, re.I) else None
+        if side and _member_of(ctx, side):
+            nick = _team_nick(ctx.route.teams[0])
+            new = []
+            for f in q["filters"]:
+                leaves = list(iter_filters([f])) if isinstance(f, dict) and "or" in f else []
+                if leaves and all(str(l.get("member", "")).endswith(("home_team_name", "away_team_name")) for l in leaves):
+                    continue
+                new.append(f)
+            q["filters"] = new + [{"member": _member_of(ctx, side), "operator": "contains", "values": [nick]}]
+            notes.append(f"{side} contains {nick} (the question asks for {side.split('_')[0]} games only)")
+    if getattr(ctx, "final_week", None) and primary == "gold_game_summary":
+        dm = _member_of(ctx, "game_date")
+        q["filters"] = [f for f in q["filters"] if not (isinstance(f, dict) and f.get("member") == dm)]
+        q["filters"].append({"member": dm, "operator": "inDateRange", "values": list(ctx.final_week)})
+        notes.append(f"final week = {ctx.final_week[0]} to {ctx.final_week[1]} (last regular-season date in the data)")
+
+    # draft: "high schools in California" listed colleges; "from the state of Florida" used the
+    # birth state (home_state is where a player is from); "switch hitters" filtered position
+    if primary == "dim_draft":
+        if re.search(r"\bhigh schools?\b", question, re.I) and not _filters_on(q, "school_type") \
+                and cat.member("dim_school.school_type") and "dim_school" in ctx.topic.cubes:
+            q["filters"].append({"member": "dim_school.school_type", "operator": "equals", "values": ["High School"]})
+            notes.append("school_type = High School (named in the question)")
+        if re.search(r"\b(are|is|were|was|come|comes|came) from\b|\bfrom the state of\b", question, re.I) \
+                and not re.search(r"\bborn\b|\bbirth", question, re.I) and cat.member("dim_draft.home_state"):
+            for f in _leaf_filters(q):
+                if f.get("member") in ("dim_draft.person_birth_state_province", "dim_draft.school_state"):
+                    f["member"] = "dim_draft.home_state"
+                    f["values"] = [US_STATES.get(v.strip().upper(), v) if len(v.strip()) == 2 else v
+                                   for v in f.get("values", [])]
+                    notes.append("state filter -> home_state (where the player is from)")
+        if re.search(r"\bswitch[- ]hitt", question, re.I):
+            side = next((m for m in (cat.cubes.get("dim_draft").dimensions if cat.cubes.get("dim_draft") else {})
+                         if "bat_side" in m or m in ("bats", "bat_code")), None)
+            q["filters"] = [f for f in q["filters"] if not (isinstance(f, dict) and "switch" in
+                                                             str(f.get("values", "")).lower())]
+            if side:
+                q["filters"].append({"member": f"dim_draft.{side}", "operator": "contains", "values": ["S"]})
+                notes.append(f"switch hitters = dim_draft.{side} 'S'")
+
+    # people: "who is on the <affiliate> roster" counted every past version of every player
+    if ctx.topic.name == "people" and re.search(r"\broster\b|\bcurrent(ly)?\b|\bnow\b", question, re.I):
+        cur = "dim_player.is_current"
+        if cat.member(cur) and any(m.startswith("dim_player.") for m in query_members(q)) \
+                and not _filters_on(q, "is_current"):
+            q["filters"].append({"member": cur, "operator": "equals", "values": ["1"]})
+            notes.append("dim_player.is_current = 1 (current roster)")
+
+    # ascending sort on a number DIMENSION also lists NULLs first ("shortest game" had no duration)
+    for m, direction in list((q.get("order") or {}).items()):
+        mem = cat.member(m)
+        if direction == "asc" and mem and mem.kind == "dimension" and mem.type == "number" \
+                and not any(f.get("member") == m and f.get("operator") == "set" for f in _leaf_filters(q)):
+            q["filters"].append({"member": m, "operator": "set"})
+
+    # qualified filter on a reliever question or next to explicit thresholds (the model added it too)
+    qual = _member_of(ctx, "qualified_players")
+    if qual and not re.search(r"\bqualif", question, re.I) and (
+            re.search(r"\breliev|\bbullpen|\bcloser", question, re.I) or any(
+                str(f.get("member", "")).split(".")[-1] in ("games", "outs_recorded", "plate_appearances", "at_bats")
+                and f.get("operator") in ("gt", "gte") for f in _leaf_filters(q))):
+        before = len(q["filters"])
+        q["filters"] = [f for f in q["filters"] if not (isinstance(f, dict) and f.get("member") == qual)]
+        if len(q["filters"]) != before:
+            notes.append("dropped qualified_players (the question sets its own minimum / asks about relievers)")
+
+    # "How many hits did Luis Garcia have": several players share the name -- show which one
+    name_fs = [f for f in _leaf_filters(q) if str(f.get("member", "")).endswith(("player_name", "batter_name",
+                                                                                "pitcher_name"))]
+    if q.get("measures") and len(name_fs) == 1 and not any(d.endswith(NAME_MEMBER_SUFFIXES) for d in q["dimensions"]) \
+            and cat.member(name_fs[0]["member"]) and cat.member(name_fs[0]["member"]).kind == "dimension" \
+            and not ctx.post and not ctx.per_game:
+        q["dimensions"].append(name_fs[0]["member"])
+
+    # awards: "American League catcher" put the league in position_type (0 rows)
+    if ctx.topic.name == "awards":
+        for f in list(_leaf_filters(q)):
+            if str(f.get("member", "")).split(".")[-1] in ("position_type", "position_name") and \
+                    any(re.search(r"\bleague\b|^(al|nl)$", str(v), re.I) for v in f.get("values", [])):
+                q["filters"] = [x for x in q["filters"] if x is not f]
+                notes.append("warn: the award table has no league column, so the league isn't filtered; "
+                             "check the award name in the answer")
+
+    # "second-highest strikeout total": show the top two, the answer is the second row
+    if re.search(r"\bsecond[- ](highest|most|best|lowest|fewest)\b", question, re.I) and q.get("order"):
+        q["limit"] = 2
+        notes.append("warn: the second row is the answer (second-highest)")
 
 
 def repair_query(query: Any, ctx: Context) -> Tuple[dict, List[str]]:
@@ -3999,11 +5339,12 @@ def repair_query(query: Any, ctx: Context) -> Tuple[dict, List[str]]:
     q["limit"] = min(lim, MAX_ROW_LIMIT)
     # "Which pitchers ..." is a list: a limit of 1 hides the rest of the answer.
     if R_PLURAL_WHICH.search(ctx.question) and not R_TOP_N.search(ctx.question):
-        floor = 10 if R_LEADER.search(ctx.question) else ROW_LIMIT
+        # "Which high schools in California had a player drafted" stopped at 100 of ~300
+        floor = 10 if R_LEADER.search(ctx.question) else max(ROW_LIMIT, 1000)
         if q["limit"] < floor:
             notes.append(f"limit {q['limit']} -> {floor} (plural question)")
             q["limit"] = floor
-    if ctx.rollup:
+    if ctx.rollup and _has_measure_threshold(q, ctx.catalog):
         q["limit"] = MAX_ROW_LIMIT   # every qualifying game is needed to count them
     for kind, spec in ctx.post:
         if kind == "compare":       # every row is needed to compare; the asked limit applies after
@@ -4015,8 +5356,9 @@ def repair_query(query: Any, ctx: Context) -> Tuple[dict, List[str]]:
     post_repairs(q, ctx, notes)
     drop_unrequested_year_filters(q, ctx, notes)
     add_missing_year_filter(q, ctx, notes)
-    split_same_named_players(q, ctx, notes)
     innings_as_outs(q, ctx, notes)
+    stress_repairs(q, ctx, notes)
+    split_same_named_players(q, ctx, notes)
 
     unknown = [k for k in q if k not in QUERY_KEYS]
     for k in unknown:
@@ -4102,7 +5444,10 @@ def drop_unrequested_year_filters(q: dict, ctx: Context, notes: List[str]) -> No
 # (question words, words of which one must be in the members or filter values, label)
 CONCEPTS = [
     (r"\bWAR\b", ("war",), "WAR"),
-    (r"(?i)\bsalar(y|ies)\b|\bcontracts?\b|\bpayroll\b", ("salary", "contract", "payroll"), "salaries or contracts"),
+    # "signed free-agent contracts with the Yankees" is a transactions question (verified #150)
+    (r"(?i)\bsalar(y|ies)\b|\bcontract (value|worth|amount|terms|extension)s?\b|\bpayroll\b|"
+     r"\bhow much (is|was|does|did) .* (paid|make|making|earn)\b|\b(worth|value) of .* contract\b",
+     ("salary", "contract", "payroll"), "salaries or contracts"),
     (r"(?i)\btransactions?\b|\btraded?s?\b|\bdesignated for assignment\b|\breleased\b|\bwaiv",
      ("transaction", "trade", "waiv"), "transactions"),
     (r"(?i)\binjured list\b|\bon the IL\b", ("status", "injur"), "the injured list"),
@@ -4113,10 +5458,21 @@ CONCEPTS = [
     (r"(?i)\bretractable\b|\broof type\b", ("roof",), "roofs"),
     (r"(?i)\bturf\b", ("turf",), "turf"),
     (r"(?i)\belevation\b", ("elevation",), "elevation"),
-    (r"(?i)\bcenter field\b.*\b(deep|dimension|feet)|\bdeepest\b|\b(left|right) field (line|fence)\b",
-     ("field_ft", "line_ft", "center_field", "left_line", "right_line"), "park dimensions"),
-    (r"(?i)\bholds?\b(?=.*\b(most|reliever|lead))", ("holds",), "holds"),
-    (r"(?i)\bgames finished\b", ("games_finished",), "games finished"),
+    (r"(?i)\bcenter field\b.*\b(deep|dimension|feet|fence)|\bdeepest\b|\b(left|right) field (line|fence)\b|"
+     r"\b(shortest|longest|deepest|closest)\b.*\b(fences?|walls?|porch)\b",
+     ("field_ft", "line_ft", "center_field", "left_line", "right_line", "center_ft", "fence"), "park dimensions"),
+    # "Who were the top 10 relievers by holds" (the lookahead only looked after "holds")
+    (r"(?i)\bholds\b|\bholds?\b(?=.*\b(most|reliever|lead))|(?=.*\b(most|reliever|lead)).*\bholds?\b",
+     ("holds",), "holds"),
+    (r"(?i)\bgames finished\b|\bfinish(ed)? (the )?most games\b", ("games_finished",), "games finished"),
+    (r"(?i)\bextra[- ]innings?\b|\bwent \d+ (or more )?innings\b|\b\d+[- ]inning games?\b|"
+     r"\b(trailing|leading|ahead|behind|down|up) (after|through) \w+ innings?\b|\bfirst (two|three|four|five|\d) innings\b",
+     ("linescore", "inning_runs", "extra_inning", "innings_played", "scheduled_innings", "current_inning"),
+     "inning-by-inning scores"),
+    (r"(?i)\bwins above replacement\b", ("war",), "WAR"),
+    (r"(?i)\bswitch[- ]hitt(er|ers|ing)\b|\bbats (left|right)[- ]handed\b", ("bat_side", "bat_code", "bat_hand", "bats_code"),
+     "batting side"),
+    (r"(?i)\bactive\b.*\bteams?\b|\binactive\b", ("active",), "active/inactive flags"),
     (r"(?i)\bbl(ew|own)\b.*\bsaves?\b", ("blown",), "blown saves"),
     (r"(?i)\bcaught stealing\b", ("caught_stealing",), "caught stealing"),
     (r"(?i)\bno-hitters?\b|\bperfect games?\b", ("no_hit", "perfect"), "no-hitters"),
@@ -4130,6 +5486,47 @@ CONCEPTS = [
     (r"(?i)\b(sun|mon|tues|wednes|thurs|fri|satur)days?\b|\bweekends?\b|\bweekdays?\b",
      ("day_of_week", "day_name", "weekend", "weekday"), "the day of the week"),
 ]
+
+
+# Concepts that only make sense on another cube: the question is re-routed there when the
+# topic's cubes have no member for it (roof type, elevation, capacity live on a venue cube).
+REROUTE_CONCEPTS = {"roofs", "turf", "elevation", "capacity", "park dimensions", "active/inactive flags"}
+# Concepts that are modifiers of other questions: never a reason for NOT_IN_DATA on their own.
+SOFT_CONCEPTS = {"age", "attendance", "barrels", "spin rate", "transactions", "the injured list", "challenges",
+                 "the day of the week", "temperature", "no-hitters", "signing bonuses", "spring training"}
+
+
+def _member_matches(keys: tuple, short: str, cube: str) -> bool:
+    tokens = set(short.lower().split("_")) | set(cube.lower().split("_"))
+    text = short.lower() + " " + cube.lower()
+    return any((k in tokens) if len(k) <= 4 else (k in text) for k in keys)
+
+
+def concept_check(catalog: Catalog, question: str, route: "Route") -> Optional["Route"]:
+    """Questions about a stat no cube has: NOT_IN_DATA at once (WAR, blown saves, holds, contracts
+    each spent three LLM attempts on WRONG_SUBJECT / UNKNOWN_MEMBER and failed after ~150 s).
+    A concept that lives on another cube (roof type on a venue cube) re-routes there."""
+    topic = TOPICS.get(route.topic)
+    for rx, keys, label in CONCEPTS:
+        if label in SOFT_CONCEPTS or not re.search(rx, question):
+            continue
+        holders = [(name, short) for name, info in catalog.cubes.items()
+                   for short in list(info.dimensions) + list(info.measures) if _member_matches(keys, short, name)]
+        if not holders:
+            raise PipelineError(f"NOT_IN_DATA: the data has no {label}, so this question can't be answered "
+                                f"(no table or cube column holds it).", [])
+        if topic and not any(c in topic.cubes for c, _ in holders):
+            # holds / blown saves / games finished may exist only on the game rows (dim_player_stats)
+            best = holders[0][0]
+            t = next((t for t in TOPICS.values() if t.primary == best), None) or \
+                next((t for t in TOPICS.values() if best in t.cubes), None)
+            if t is None:
+                info = catalog.cubes[best]
+                t = Topic(f"cube:{best}", {best: None},
+                          f"{best}: {_first_sentence(info.description, 300) or 'answer from this cube only.'}")
+                TOPICS[t.name] = t
+            return Route(t.name, f"{label} are on {best}", route.persons, route.teams)
+    return None
 
 
 def check_concepts(q: dict, question: str) -> None:
@@ -4157,6 +5554,17 @@ def check_copied_filters(q: dict, ctx: Context) -> None:
     question = ctx.question
     asked_years = {m.group(0) for m in R_YEAR.finditer(question)}
     named = set(teams_in(question))
+    # "Who led the American League in home runs" is turned into the 15 AL teams by the repairs
+    league = rule_league(question)
+    if league:
+        named |= {t for t, d in TEAM_DIVISION.items() if d.startswith(league)}
+    for full, _role in division_mentions(question):
+        named |= {t for t, d in TEAM_DIVISION.items() if d == full}
+    named |= {old for t in list(named) for old in TEAM_FORMER_NAMES.get(t, [])}
+    for t, olds in TEAM_FORMER_NAMES.items():
+        if any(re.search(rf"\b{re.escape(o.split()[-1])}\b", question, re.I) for o in olds
+               if o.split()[-1].lower() not in t.lower()):
+            named |= {t, *olds}
     for f in iter_filters(q.get("filters", [])):
         short = str(f.get("member", "")).split(".")[-1]
         vals = [str(v) for v in f.get("values", []) or []]
@@ -4199,6 +5607,9 @@ def split_same_named_players(q: dict, ctx: Context, notes: List[str]) -> None:
     for d in list(q.get("dimensions", [])):
         cube, _, short = d.partition(".")
         pid = {"player_name": "player_id", "batter_name": "batter_id", "pitcher_name": "pitcher_id"}.get(short)
+        if short in ("person_full_name", "full_name"):
+            # "drafted most times": 14 different James Smiths were added together
+            pid = next((c for c in ("person_id", "player_id") if ctx.catalog.member(f"{cube}.{c}")), None)
         if pid and ctx.catalog.member(f"{cube}.{pid}") and f"{cube}.{pid}" not in q["dimensions"] \
                 and ctx.catalog.member(f"{cube}.{pid}").kind == "dimension" and not ctx.post:
             q["dimensions"].append(f"{cube}.{pid}")
@@ -4745,6 +6156,13 @@ class Answer:
     time_db: float
 
 
+def _has_measure_threshold(query: dict, catalog: Catalog) -> bool:
+    """"Who had the most hits in one game" has no threshold: it is a ranking of player-games, not a
+    count of games (the copied 'hits gt 5' made it look like one)."""
+    return any(catalog.member(f.get("member", "")) and catalog.member(f["member"]).kind == "measure"
+               and f.get("operator") in COMPARE_OPS for f in iter_filters(query.get("filters", [])))
+
+
 def rollup_games(query: dict, rows: List[dict], columns: List[dict], question: str
                  ) -> Tuple[List[dict], List[dict], List[str]]:
     """Rows are one per (name x game) that met the threshold; count the games
@@ -4817,13 +6235,15 @@ _CATALOG_ROUTE_STOP = {"which", "what", "where", "there", "their", "these", "tho
 
 def _word_forms(w: str) -> set:
     out = {w}
+    if w in ("ones", "they", "them", "then", "this", "that", "your", "into"):
+        return set()
     if w.endswith("ies"):
         out.add(w[:-3] + "y")
     if w.endswith("es"):
         out.add(w[:-2])
     if w.endswith("s"):
         out.add(w[:-1])
-    return out
+    return {f for f in out if len(f) >= 4}
 
 
 def catalog_route(catalog: Catalog, question: str, route: Route) -> Optional[Route]:
@@ -4879,19 +6299,107 @@ def refine_route(catalog: Catalog, question: str, route: Route) -> Route:
             raise PipelineError("NOT_IN_DATA: the pitch-type cube (mart_pitcher_arsenal) has pitch counts, "
                                 "velocity, movement and whiff/chase/strike rates, but no hits or batting average "
                                 "by pitch type, so this question can't be answered.", [])
+    if route.topic == "league_season":
+        # "How many triples were hit across MLB" came back as home runs: gold_league_season has no triples
+        info = catalog.cubes.get("gold_league_season")
+        names = " ".join(list(info.dimensions) + list(info.measures)) if info else ""
+        for rx, key, label in STAT_WORDS:
+            if re.search(rx, question, re.I) and key not in names:
+                return Route("player_games", f"{label} not on gold_league_season: summed from player game rows",
+                             route.persons, route.teams)
     if route.reason.startswith("default"):
         return catalog_route(catalog, question, route) or route
     return route
 
 
-def resolve_relative_year(question: str) -> str:
+R_PRESENT_TENSE = re.compile(r"^\s*(what'?s|whats|what is|what are|how (good|bad|well) (is|are)|which team is|"
+                             r"which teams are|who is|who's|who are|how are|how is|where do|where does)\b"
+                             r"|\b(is|are) the best\b|'s team\b", re.IGNORECASE)
+R_ALL_TIME = re.compile(r"\b(ever|all[- ]time|history|historically|career|franchise|since|in the data|of all time|"
+                        r"every season|each season|by season|overall)\b", re.IGNORECASE)
+
+
+def resolve_relative_year(question: str, latest: Optional[int] = None) -> str:
     """'last year' / 'this season' -> the calendar year. The model guessed ("last year" was answered with 2024
-    in December 2026, "this season" with every season added together)."""
+    in December 2026, "this season" with every season added together). A present-tense question with no
+    year ("whats the dodgers record", "which team is the best") means the latest season: it was answered
+    with every season added together (5,830 wins)."""
     if R_YEAR.search(question):
         return question
     year = datetime.now().year
     question = re.sub(r"\blast (year|season)\b", f"in {year - 1}", question, flags=re.I)
-    return re.sub(r"\bth(?:is|e current) (year|season)\b", f"in {year}", question, flags=re.I).replace("in in ", "in ")
+    question = re.sub(r"\bth(?:is|e current) (year|season)\b", f"in {year}", question, flags=re.I).replace("in in ", "in ")
+    if latest and not R_YEAR.search(question) and not R_RELATIVE_YEAR.search(question) \
+            and not R_ALL_TIME.search(question) and R_PRESENT_TENSE.search(question) \
+            and (R_TEAM_RECORD.search(question) or R_TEAM_WORD.search(question) or teams_in(question)) \
+            and not R_PEOPLE.search(question):
+        question = re.sub(r"\s*[?.!]*\s*$", f" in {latest}?", question, count=1)
+    return question
+
+
+_SEASON_RANGE: Dict[str, Any] = {"value": None, "at": 0.0}
+
+
+def season_range(executor: Callable[[dict], dict] = None) -> Optional[Tuple[int, int]]:
+    """(first, last) season in the data, from gold_league_season (cached for 6 hours)."""
+    if _SEASON_RANGE["value"] and time.time() - _SEASON_RANGE["at"] < 6 * 3600:
+        return _SEASON_RANGE["value"]
+    try:
+        body = (executor or run_query)({"dimensions": ["gold_league_season.season"],
+                                        "order": {"gold_league_season.season": "asc"}, "limit": 500})
+        seasons = sorted(int(float(r["gold_league_season.season"])) for r in body.get("data", []) or []
+                         if r.get("gold_league_season.season") not in (None, ""))
+    except Exception as e:
+        logger.warning(f"season range lookup failed: {e}")
+        return None
+    if not seasons:
+        return None
+    _SEASON_RANGE.update(value=(seasons[0], seasons[-1]), at=time.time())
+    return _SEASON_RANGE["value"]
+
+
+def _name_filters(query: dict) -> List[dict]:
+    return [f for f in iter_filters(query.get("filters", []))
+            if str(f.get("member", "")).endswith(("player_name", "batter_name", "pitcher_name", "full_name"))
+            and f.get("operator") in ("contains", "equals")]
+
+
+def last_name_retry(catalog: Catalog, ans: "Answer", executor: Callable[[dict], dict]) -> Optional["Answer"]:
+    """0 rows for a player name ("Freddy Freeman"): try the last name alone, and keep the answer only
+    when it finds one or a few players."""
+    fs = _name_filters(ans.query)
+    if not fs or ans.source not in ("llm", "example"):
+        return None
+    q = json.loads(json.dumps(ans.query))
+    changed = []
+    for f in _name_filters(q):
+        new = []
+        for v in f.get("values", []):
+            parts = [p for p in strip_accents(v).replace(".", "").split() if p.lower() not in ("jr", "sr", "ii", "iii")]
+            if len(parts) >= 2:
+                new.append(parts[-1])
+                changed.append((v, parts[-1]))
+        if new:
+            f["values"] = list(dict.fromkeys(new))
+            f["operator"] = "contains"
+    if not changed:
+        return None
+    name_dims = [d for d in q.get("dimensions", []) if d.endswith(NAME_MEMBER_SUFFIXES)]
+    member = _name_filters(q)[0]["member"]
+    if member not in name_dims and catalog.member(member) and catalog.member(member).kind == "dimension":
+        q.setdefault("dimensions", []).append(member)
+    try:
+        body = executor(q)
+    except Exception as e:
+        logger.info(f"last-name retry failed: {e}")
+        return None
+    rows, cols, warns = tidy_rows(q, body, catalog)
+    names = {r.get(member) for r in rows}
+    if not rows or len(names) > 5:
+        return None
+    note = "; ".join(f"no player matched '{a}', so '{b}' was used" for a, b in changed)
+    return Answer(ans.question, ans.route, q, rows, cols, [note + f" (found: {', '.join(sorted(map(str, names)))})."]
+                  + warns, ans.source, ans.attempts, ans.time_llm, ans.time_db)
 
 
 def answer_question(catalog: Catalog, question: str, llm: Callable[[str], str] = None,
@@ -4900,7 +6408,27 @@ def answer_question(catalog: Catalog, question: str, llm: Callable[[str], str] =
     checked = answer_verified(question)
     if checked:
         return checked
-    dated = resolve_relative_year(question)
+    # 1b) nicknames and slang ("Pale Hose", "taters", "Fall Classic", "Freddy Freeman")
+    normal = normalize_question(question)
+    if normal != question:
+        ans = answer_question(catalog, normal, llm, executor, max_retries)
+        ans.question = question
+        ans.warnings.insert(0, f"Read as: {normal}")
+        return ans
+    # 1c) questions the data can't or mustn't answer: a clear message, no made-up query
+    rng = season_range(executor)
+    refusal = screen_question(question, rng)
+    if refusal:
+        raise PipelineError(refusal, [])
+    # 1d) "as of the 2026 All-Star break" -> "through July 12, 2026"
+    if R_ASB.search(question) and not _AsbSplitRule().search(question):
+        asb = resolve_all_star_break(question)
+        if asb != question:
+            ans = answer_question(catalog, asb, llm, executor, max_retries)
+            ans.question = question
+            ans.warnings.insert(0, f"Read as: {asb} (the last game day before the All-Star break)")
+            return ans
+    dated = resolve_relative_year(question, rng[1] if rng else None)
     if dated != question:
         ans = answer_question(catalog, dated, llm, executor, max_retries)
         ans.question = question
@@ -4922,13 +6450,15 @@ def answer_question(catalog: Catalog, question: str, llm: Callable[[str], str] =
                             f"can't be answered.", [])
     route = route_question(question)
     route = refine_route(catalog, question, route)
+    route = concept_check(catalog, question, route) or route
     ans = _answer(catalog, question, route, llm, executor, max_retries)
     if rule_warning:
         ans.warnings.insert(0, rule_warning)
     # A named player with no rows on one gold player cube is usually on the
     # other one (Logan Webb's "strike percentage" routed to batting).
     other = {"player_batting": "player_pitching", "player_pitching": "player_batting"}.get(route.topic)
-    if not ans.rows and other and route.persons:
+    # "How many K's did Skubal have" (one name, not seen as a person) stayed on the batting cube
+    if not ans.rows and other and (route.persons or _name_filters(ans.query)):
         alt_route = Route(other, f"fallback: 0 rows on {route.topic}", route.persons, route.teams)
         try:
             alt = _answer(catalog, question, alt_route, llm, executor, max_retries)
@@ -4941,6 +6471,10 @@ def answer_question(catalog: Catalog, question: str, llm: Callable[[str], str] =
             alt.time_db = round(ans.time_db + alt.time_db, 3)
             alt.warnings.insert(0, f"No rows on {route.topic}; answered from {other}.")
             return alt
+    if not ans.rows:
+        retry = last_name_retry(catalog, ans, executor or run_query)
+        if retry:
+            return retry
     return ans
 
 
@@ -4964,7 +6498,7 @@ def _answer(catalog: Catalog, question: str, route: Route, llm: Callable[[str], 
         if ctx.post and rows:
             rows, columns, extra = apply_post(ctx, rows, columns)
             warns += extra
-        if ctx.rollup:
+        if ctx.rollup and _has_measure_threshold(query, catalog):
             empty = result_warnings(rows, query) if not rows else []
             rows, columns, extra = rollup_games(query, rows, columns, question)
             warns += extra + empty
@@ -4988,6 +6522,7 @@ def _answer(catalog: Catalog, question: str, route: Route, llm: Callable[[str], 
                       round(t_llm, 3), round(t_db, 3))
 
     ctx.opening_day = resolve_opening_day(question, executor)
+    ctx.final_week = resolve_final_week(question, executor)
 
     # 1) a saved, verified example for (practically) the same question
     for ratio, ex in similar_examples(question, topic.name, k=1, min_ratio=0.97):

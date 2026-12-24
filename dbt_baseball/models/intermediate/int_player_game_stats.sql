@@ -113,7 +113,7 @@ games as (
         away_team_name,
         is_final
     from {{ ref('dim_games') }}
-    where game_type = 'R'     -- regular season, matching int_team_game_results.sql
+    where game_type in ('R','W','L','D','F')    -- regular season and playoffs, matching int_team_game_results.sql
       and is_final = 1
 ),
 

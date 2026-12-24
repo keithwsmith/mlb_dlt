@@ -1389,3 +1389,148 @@ models:
               arguments:
                 values: [0, 1]
 
+  # ────────────────────────────────────────────────────────────────────
+  - name: int_pitch_abs_zone
+    description: >
+      One row per tracked pitch, checked against the batter's ABS (Automated
+      Ball-Strike) Challenge System zone used from the 2026 season: 17 inches
+      wide; top at 53.5% and bottom at 27% of the batter's height; measured on
+      a plane at the MIDDLE of the plate; a strike if any part of the ball
+      touches the zone. The pitch is moved from Statcast's front-of-plate
+      location (plate_x / plate_z) to mid-plate using its fitted flight path.
+      Heights are listed heights (dw.mlbplayers, else dim_draft), not MLB's
+      shoeless measurements, so the zone is an estimate. Materialized
+      incremental (merge on event_id), filtered by load_id > max(load_id)
+      already loaded.
+    columns:
+      - name: event_id
+        description: Unique identifier for one pitch event. This model's grain.
+        tests: [not_null, unique]
+
+      - name: load_id
+        description: Load batch that ingested the pitch; the incremental cursor.
+        tests: [not_null]
+
+      - name: game_pk
+        description: MLB game identifier the pitch belongs to.
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_games')
+                field: game_pk
+
+      - name: batter_id
+        description: MLB player id of the batter.
+        tests: [not_null]
+
+      - name: pitcher_id
+        description: MLB player id of the pitcher.
+        tests: [not_null]
+
+      - name: batter_height_ft
+        description: Batter's listed height in feet, parsed from text like 6' 2". NULL when no height is on file.
+        tests:
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 4.5
+                max_value: 7.5
+              config:
+                severity: warn
+
+      - name: height_source
+        description: Where batter_height_ft came from -- 'people' (dw.mlbplayers) or 'draft' (dim_draft.person_height).
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['people', 'draft']
+
+      - name: abs_zone_top
+        description: Top of the ABS zone, 53.5% of batter_height_ft, in feet above the ground.
+
+      - name: abs_zone_bottom
+        description: Bottom of the ABS zone, 27% of batter_height_ft, in feet above the ground.
+
+      - name: sz_top
+        description: Statcast's stance-based top of the zone for this pitch (feet), carried from int_pitches_enriched for comparison.
+
+      - name: sz_bot
+        description: Statcast's stance-based bottom of the zone for this pitch (feet), carried from int_pitches_enriched for comparison.
+
+      - name: sz_top_vs_abs_in
+        description: (sz_top - abs_zone_top) in inches. Positive = Statcast's zone top is higher than the ABS zone top.
+
+      - name: sz_bot_vs_abs_in
+        description: (sz_bot - abs_zone_bottom) in inches. Positive = Statcast's zone bottom is higher than the ABS zone bottom.
+
+      - name: plate_x
+        description: Statcast horizontal location at the FRONT of the plate (feet from center).
+
+      - name: plate_z
+        description: Statcast height at the FRONT of the plate (feet).
+
+      - name: x_mid_plate
+        description: Horizontal location (feet from center) at the middle of the plate, the ABS plane.
+
+      - name: z_mid_plate
+        description: Height (feet) at the middle of the plate, the ABS plane.
+
+      - name: drop_front_to_mid_in
+        description: How much the pitch moved vertically between the front and the middle of the plate, in inches (negative = dropped).
+
+      - name: fit_error_ft
+        description: >
+          Distance (feet) between Statcast's plate_x/plate_z and the front-of-plate
+          location re-computed from the flight path. Should be near 0; large values
+          mean the flight-path columns (release_pos_*, vx0..az) don't describe the
+          same trajectory and x_mid_plate / z_mid_plate can't be trusted.
+        tests:
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+                max_value: 0.5
+              config:
+                severity: warn
+
+      - name: has_abs_location
+        description: 1 if the mid-plate location and a plausible height (4.5-7.5 ft) are both available, else 0. Gates every ABS flag below.
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+
+      - name: is_in_abs_zone
+        description: 1 if any part of the ball touches the ABS zone at mid-plate. NULL when has_abs_location = 0.
+        tests:
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+
+      - name: inches_outside_abs_zone
+        description: Distance from the ball's nearest edge to the ABS zone, in inches (0 = touching or inside). NULL when has_abs_location = 0.
+        tests:
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+
+      - name: umpire_call
+        description: "'strike' for a called strike (pitch_result_code C), 'ball' for a called ball (B / *B), NULL for any other pitch."
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['strike', 'ball']
+
+      - name: is_abs_missed_call
+        description: For called strikes and balls only, 1 if the umpire's call disagrees with the ABS zone, else 0. NULL for other pitches or when has_abs_location = 0.
+        tests:
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+
+      - name: abs_missed_call_type
+        description: "'strike outside ABS zone' (miss favoring the pitcher) or 'ball inside ABS zone' (miss favoring the batter). NULL when the call agrees with the ABS zone."
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['strike outside ABS zone', 'ball inside ABS zone']

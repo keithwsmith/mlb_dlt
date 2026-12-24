@@ -6,6 +6,7 @@ Reads three tables through the app's existing db.py connection:
                            (:Person)-[:ATTENDED]->(:School)      high school + college
     silver.dim_draft    -> (:Person)-[:DRAFTED_BY]->(:Team)
                            (:Person)-[:ATTENDED]->(:School)
+                           home_city / home_state / home_country on (:Person)
     silver.dim_player   -> (:Person)-[:PLAYED_FOR]->(:Team)      one edge per SCD2 version
                            (:Team)-[:AFFILIATE_OF]->(:Team)      minor-league affiliate -> MLB club
 Optionally names the teams from silver.dim_teams (same query the app uses).
@@ -14,7 +15,9 @@ Graph model
 -----------
 (:Person {person_id, full_name, person_type, birth_date, birth_city,
           birth_state, birth_country, death_date, mlb_debut_date,
-          high_school_names, college_names, ...bio fields from dim_draft})
+          high_school_names, college_names,
+          home_city, home_state, home_country,   (where he lived when drafted)
+          ...bio fields from dim_draft})
 (:Team   {team_id, team_name, abbreviation})
 (:School {school_key, name, city, state, country, school_type})
 
@@ -115,6 +118,7 @@ DRAFT_SQL = """
            person_primary_position_abbreviation, person_primary_position_name,
            person_is_active, person_mlb_debut_date, headshot_link,
            is_latest_draft, team_id, team_name,
+           home_city, home_state, home_country,
            school_name, school_city, school_state, school_country, school_class,
            draft_type_code, draft_type_description
     FROM silver.dim_draft
@@ -208,7 +212,15 @@ SET p.full_name       = coalesce(p.full_name, row.full_name),
     p.primary_position_abbr = coalesce(row.primary_position_abbr, p.primary_position_abbr),
     p.is_active       = coalesce(row.is_active, p.is_active),
     p.bis_player_id   = coalesce(row.bis_player_id, p.bis_player_id),
-    p.headshot_link   = coalesce(row.headshot_link, p.headshot_link)
+    p.headshot_link   = coalesce(row.headshot_link, p.headshot_link),
+    // Home town when drafted. A player drafted more than once may have moved,
+    // so the latest draft wins; an older draft only fills in a missing value.
+    p.home_city    = CASE WHEN row.is_latest_draft OR p.home_city IS NULL
+                          THEN coalesce(row.home_city, p.home_city) ELSE p.home_city END,
+    p.home_state   = CASE WHEN row.is_latest_draft OR p.home_state IS NULL
+                          THEN coalesce(row.home_state, p.home_state) ELSE p.home_state END,
+    p.home_country = CASE WHEN row.is_latest_draft OR p.home_country IS NULL
+                          THEN coalesce(row.home_country, p.home_country) ELSE p.home_country END
 FOREACH (_ IN CASE WHEN row.team_id IS NOT NULL THEN [1] ELSE [] END |
     MERGE (t:Team {team_id: row.team_id})
     SET t.team_name = coalesce(t.team_name, row.team_name)
@@ -409,6 +421,9 @@ def draft_row(r: dict) -> dict:
         "is_latest_draft": _bool(r["is_latest_draft"]),
         "team_id": _int(r["team_id"]),
         "team_name": _str(r["team_name"]),
+        "home_city": _str(r["home_city"]),
+        "home_state": _str(r["home_state"]),
+        "home_country": _str(r["home_country"]),
         "school_key": school_key(r["school_name"], r["school_city"], r["school_state"]),
         "school_name": _str(r["school_name"]),
         "school_city": _str(r["school_city"]),
